@@ -95,6 +95,8 @@ public final class DeployedAgentLauncher {
     private static final String OPTION_KEY_ID = "--key-id";
     private static final String OPTION_CERT = "--cert";
     private static final String OPTION_WORKATO_PROPERTIES = "--workato-properties";
+    private static final String OPTION_LOG_CLOUD_OFF = "--log-cloud-off";
+    private static final String OPTION_OTEL_TRACING = "--otel-tracing";
     private static final String WORKATO_PROPERTIES_RESOURCE = "workato.properties";
     private static final String GATEWAY_CA_PROPERTY = "gateway.ca.file";
     private static final String CERT_KEY_FILE = "cert.key";
@@ -189,6 +191,24 @@ public final class DeployedAgentLauncher {
             } catch (IOException e) {
                 throw new IllegalStateException("Failed to read " + keyId, e);
             }
+        }
+    }
+
+    /**
+     * Injects the operational defaults every {@code DeployedAgentLauncher}-driven test run
+     * needs regardless of layout: {@code --log-cloud-off} (do not ship test-run logs to the
+     * Workato cloud log aggregator) and {@code --otel-tracing=false} (do not publish OTel
+     * spans to the production collector). Both can be overridden by passing the same flag
+     * explicitly through {@link #argument(String...)} — {@link #containsOption} recognises
+     * the space form, the equals form, and the toggle form, so a user {@code --otel-tracing=true}
+     * is respected.
+     */
+    private static void injectOperationalDefaults(List<String> effectiveArgs) {
+        if (!containsOption(effectiveArgs, OPTION_LOG_CLOUD_OFF)) {
+            effectiveArgs.add(OPTION_LOG_CLOUD_OFF);
+        }
+        if (!containsOption(effectiveArgs, OPTION_OTEL_TRACING)) {
+            effectiveArgs.add(OPTION_OTEL_TRACING + "=false");
         }
     }
 
@@ -722,6 +742,7 @@ public final class DeployedAgentLauncher {
 
         injectAbsoluteCertPaths(path, effectiveArgs);
         injectExternalTrustCerts(effectiveArgs);
+        injectOperationalDefaults(effectiveArgs);
 
         logStartupSummary(effectiveArgs, effectivePort);
 
