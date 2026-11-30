@@ -3,6 +3,7 @@ package com.workato.agent.extension.demo.config;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.workato.agent.extension.test.DeployedAgentLauncher;
 import com.workato.agent.extension.test.DeployedAgentLauncher.RunningAgent;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 import java.net.http.HttpRequest;
@@ -24,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * in the agent, so only one @Test method may run per JVM invocation.
  * Run one method at a time from the IDE.
  */
-//@Disabled("Manual-only — needs deployed+activated agent at AGENT_DIST; run one method per JVM.")
+@Disabled("Manual-only — needs deployed+activated agent at AGENT_DIST; run one method per JVM.")
 class ConfigExtensionDeployedTest {
 
     private static final Path AGENT_DIST = Paths.get("/Users/krocodl/Apps/OPA-DynEnv-69141");
