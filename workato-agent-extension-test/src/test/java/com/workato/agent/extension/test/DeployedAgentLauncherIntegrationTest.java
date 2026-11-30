@@ -24,7 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <h2>Not for CI</h2>
  * <p>
- * These tests require three deployed and activated agent distributions on disk (real
+ * These tests require two deployed and activated agent distributions on disk (real
  * {@code cert.pem} / {@code cert.key} signed by Workato for a real workspace, matching
  * gateway environment, …) — per-developer-machine state that cannot be reproduced in CI.
  * Keep the class {@code @Disabled} by default; run individual methods manually from the IDE
@@ -33,13 +33,13 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <h2>Required local setup</h2>
  * <p>
- * Three on-disk directories must exist, each pre-<strong>activated</strong> against the
+ * Two on-disk directories must exist, each pre-<strong>activated</strong> against the
  * Workato cloud (i.e., with {@code conf/cert.key} + {@code conf/cert.pem} present and signed
  * by Workato for your workspace — otherwise the gateway-mode tests fail with
  * {@code "Agent SSL context is incomplete"} and local-HTTP tests fail during startup for the
- * same reason). All three dists should be activated against the <strong>same</strong>
- * workspace so each represents the same agent identity from Workato's point of view. Edit
- * the path constants below to match your machine.
+ * same reason). Both dists should be activated against the <strong>same</strong> workspace
+ * so each represents the same agent identity from Workato's point of view. Edit the path
+ * constants below to match your machine.
  *
  * <p>Setup checklist, start to finish:
  * <ol>
@@ -49,11 +49,6 @@ import static org.assertj.core.api.Assertions.assertThat;
  *         {@code conf/workato.properties} + the {@code root_ca_*.pem} files it names next to
  *         the cert, so the launcher injects {@code --workato-properties} / {@code --cert}
  *         and overrides the jar-bundled defaults.</li>
- *     <li>Copy the activated {@code conf/} tree from step 1 into {@link #CONF_ONLY} —
- *         <strong>only</strong> {@code conf/}, no {@code lib/}. Run
- *         {@code ./gradlew :agent-launcher:installDist} once from the repo root so the
- *         launcher can locate the locally-built agent under
- *         {@code modules/agent-launcher/build/install/*} and use it for jars.</li>
  *     <li>Download the OPA <strong>33</strong> agent dist and extract it to
  *         {@link #DEPLOYED_WITHOUT_CONF}. Activate it (cert files only — leave {@code conf/}
  *         otherwise empty: <strong>no loose {@code workato.properties}</strong>). The jars'
@@ -81,22 +76,6 @@ import static org.assertj.core.api.Assertions.assertThat;
  *         root_ca_*.pem                       # PEM files listed in gateway.ca.file
  *         </pre>
  *     </li>
- *     <li>{@link #CONF_ONLY} — only {@code conf/}, <strong>no</strong> {@code lib/}
- *         directory. The launcher auto-detects the missing {@code lib/} and transparently
- *         falls back to the locally-built agent (prerequisite: run
- *         {@code ./gradlew :agent-launcher:installDist} once beforehand). A loose
- *         {@code workato.properties} is <strong>required</strong> here because the local
- *         build's jar-bundled defaults may target a different environment than the external
- *         cert:
- *         <pre>
- * /Users/krocodl/Apps/OPA-34-test-conf-only/
- *     conf/
- *         cert.key, cert.pem                  # REQUIRED — activation output
- *         config.yml                          (optional)
- *         workato.properties                  # REQUIRED — supplies gateway.ca.file for trust-store rewiring
- *         root_ca_*.pem                       # REQUIRED — PEM files listed in gateway.ca.file
- *         </pre>
- *     </li>
  *     <li>{@link #DEPLOYED_WITHOUT_CONF} — fully deployed OPA <strong>33</strong> agent,
  *         <strong>without</strong> any loose {@code workato.properties} / {@code root_ca_*.pem}
  *         overrides. The agent relies entirely on the jar-bundled defaults for
@@ -116,7 +95,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <h2>Controller choice: OPA 33 vs OPA 34</h2>
  * <p>
- * The {@link #DEPLOYED_WITH_CONF} and {@link #CONF_ONLY} layouts target OPA 34, which ships
+ * The {@link #DEPLOYED_WITH_CONF} layout targets OPA 34, which ships
  * {@code extension-api-*.jar} in {@code lib/} — the corresponding tests mount
  * {@link EchoController} which {@code @Autowires} {@code AgentExtensionV1}. The
  * {@link #DEPLOYED_WITHOUT_CONF} layout targets OPA 33 where the V1 API jar is absent, so its
@@ -125,13 +104,12 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <h2>Test matrix</h2>
  * <p>
- * Six tests cover every (layout, mode) combination; each test name names both axes:
+ * Four tests cover every (layout, mode) combination; each test name names both axes:
  *
  * <table>
  *     <caption>Layout × mode coverage</caption>
  *     <tr><th>Dist layout</th>                 <th>Direct local HTTP</th>                                                        <th>Workato gateway</th></tr>
  *     <tr><td>deployed, with loose conf</td>   <td>{@link #deployedAgentWithLooseConfig_opensLocalHttpAccess}</td>               <td>{@link #deployedAgentWithLooseConfig_connectsToWorkatoGateway}</td></tr>
- *     <tr><td>loose conf only (no lib)</td>    <td>{@link #looseConfigOnly_opensLocalHttpAccessViaLocalBuildFallback}</td>       <td>{@link #looseConfigOnly_connectsToWorkatoGatewayViaLocalBuildFallback}</td></tr>
  *     <tr><td>deployed, no loose conf</td>     <td>{@link #deployedAgentWithoutLooseConfig_opensLocalHttpAccess}</td>            <td>{@link #deployedAgentWithoutLooseConfig_connectsToWorkatoGateway}</td></tr>
  * </table>
  * <p>
@@ -143,12 +121,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  * mutates process-global state ({@code Launcher}'s state machine does not permit a second
  * start in the same JVM). Run <strong>one method at a time</strong>.
  */
-@Disabled("Requires real OPA installations under /Users/krocodl/Apps/OPA-34-test*")
+@Disabled("Requires real OPA installations under /Users/krocodl/Apps/OPA-*-test*")
 class DeployedAgentLauncherIntegrationTest {
 
     private static final String PROFILE = "my-profile";
     private static final Path DEPLOYED_WITH_CONF = Paths.get("/Users/krocodl/Apps/OPA-34-test");
-    private static final Path CONF_ONLY = Paths.get("/Users/krocodl/Apps/OPA-34-test-conf-only");
     private static final Path DEPLOYED_WITHOUT_CONF = Paths.get("/Users/krocodl/Apps/OPA-33-test-without-conf");
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -186,10 +163,6 @@ class DeployedAgentLauncherIntegrationTest {
         assertThat(body).containsEntry("greeting", expectedGreeting);
     }
 
-    // ---------------------------------------------------------------------------------------
-    // Layout 2: loose conf only (no lib/) — triggers the local-build fallback.
-    // ---------------------------------------------------------------------------------------
-
     private static void assertAgentConnectsToWorkatoGateway(DeployedAgentLauncher.RunningAgent agent)
             throws Exception {
         String connectLine = agent.awaitGatewayConnected(Duration.ofSeconds(60));
@@ -210,10 +183,6 @@ class DeployedAgentLauncherIntegrationTest {
         }
     }
 
-    // ---------------------------------------------------------------------------------------
-    // Layout 3: fully deployed agent WITHOUT a loose workato.properties override.
-    // ---------------------------------------------------------------------------------------
-
     @Test
     void deployedAgentWithLooseConfig_connectsToWorkatoGateway() throws Exception {
         try (DeployedAgentLauncher.RunningAgent agent = DeployedAgentLauncher.create(PROFILE, DEPLOYED_WITH_CONF)
@@ -226,36 +195,8 @@ class DeployedAgentLauncherIntegrationTest {
         }
     }
 
-    @Test
-    void looseConfigOnly_opensLocalHttpAccessViaLocalBuildFallback() throws Exception {
-        try (DeployedAgentLauncher.RunningAgent agent = DeployedAgentLauncher.create(PROFILE, CONF_ONLY)
-                .controllerClass(EchoController.class)
-                .property("greeting", "hello")
-                .openLocalAccess()
-                .start()) {
-
-            assertEchoRespondsOverLocalHttp(agent, "hello");
-        }
-    }
-
     // ---------------------------------------------------------------------------------------
-    // Kitchen-sink: chain every builder method, assert every RunningAgent accessor.
-    // ---------------------------------------------------------------------------------------
-
-    @Test
-    void looseConfigOnly_connectsToWorkatoGatewayViaLocalBuildFallback() throws Exception {
-        try (DeployedAgentLauncher.RunningAgent agent = DeployedAgentLauncher.create(PROFILE, CONF_ONLY)
-                .controllerClass(EchoController.class)
-                .property("greeting", "hello")
-                // No .openLocalAccess() — stay in full gateway mode.
-                .start()) {
-
-            assertAgentConnectsToWorkatoGateway(agent);
-        }
-    }
-
-    // ---------------------------------------------------------------------------------------
-    // Shared assertions.
+    // Layout 2: fully deployed agent WITHOUT a loose workato.properties override.
     // ---------------------------------------------------------------------------------------
 
     @Test

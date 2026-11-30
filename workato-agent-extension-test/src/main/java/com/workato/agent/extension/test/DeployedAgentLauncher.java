@@ -109,11 +109,8 @@ public final class DeployedAgentLauncher {
     private static final ObjectMapper JSON = JsonMapper.builder().build();
     private static final Logger log = LoggerFactory.getLogger(DeployedAgentLauncher.class);
 
-    private static final Path BUILT_INSTALL_RELATIVE = Path.of("modules", "agent-launcher", "build", "install");
-
     private final String profileName;
-    private final Path distPath;
-    private final Path confPath;
+    private final Path path;
     private final List<URL> extensionUrls = new ArrayList<>();
     private final List<String> arguments = new ArrayList<>();
     private final Map<String, String> systemProperties = new LinkedHashMap<>();
@@ -121,29 +118,17 @@ public final class DeployedAgentLauncher {
     private Integer port;
     private Path baseConfigPath;
 
-    private DeployedAgentLauncher(String profileName, Path distPath, Path confPath) {
+    private DeployedAgentLauncher(String profileName, Path path) {
         this.profileName = profileName;
-        this.distPath = distPath;
-        this.confPath = confPath;
+        this.path = path;
         extensionProfiles.put(profileName, new LinkedHashMap<>());
     }
 
     /**
-     * Creates a launcher for the extension profile with the given name against the agent at
-     * {@code path}. Resolution order:
-     *
-     * <ol>
-     *     <li>If {@code path/lib/} exists, {@code path} is treated as a deployed agent — jars
-     *         come from {@code path/lib/} (and {@code path/lib_ext/}), activation certificates
-     *         and the base {@code config.yml} come from {@code path/conf/}.</li>
-     *     <li>Otherwise the launcher falls back to the <strong>locally-built</strong> agent
-     *         produced by {@code ./gradlew :agent-launcher:installDist} (auto-discovered under
-     *         {@code modules/agent-launcher/build/install/*}) for jars, and still reads
-     *         activation certificates and the base {@code config.yml} from {@code path/conf/}.
-     *         Useful when iterating on your own {@code agent-core} / {@code extension-api}
-     *         source while activating against an existing on-disk cert.</li>
-     *     <li>If neither is available, throws {@link IllegalStateException}.</li>
-     * </ol>
+     * Creates a launcher for the extension profile with the given name against the deployed
+     * agent rooted at {@code path}. {@code path} must point at a dist that contains a
+     * {@code lib/} subdirectory — jars come from {@code path/lib/} (and {@code path/lib_ext/}),
+     * activation certificates and the base {@code config.yml} come from {@code path/conf/}.
      *
      * <p>Both arguments are mandatory — the runner does not consult system properties or
      * environment variables. All default-targeted builder methods
@@ -157,47 +142,12 @@ public final class DeployedAgentLauncher {
         if (path == null) {
             throw new IllegalArgumentException("Agent path must not be null");
         }
-        Path distPath;
-        if (Files.isDirectory(path.resolve("lib"))) {
-            distPath = path;
+        if (!Files.isDirectory(path.resolve("lib"))) {
+            throw new IllegalStateException(
+                    "No deployed agent at " + path + " (no lib/ subdirectory). Point `path` at a"
+                            + " deployed agent root.");
         }
-        else {
-            distPath = detectLocalBuildDist().orElseThrow(() -> new IllegalStateException(
-                    "No deployed agent at " + path + " (no lib/ subdirectory) and no local build found"
-                            + " under " + BUILT_INSTALL_RELATIVE + ". Point `path` at a deployed agent"
-                            + " root, or run `./gradlew :agent-launcher:installDist` first."));
-        }
-        return new DeployedAgentLauncher(profileName, distPath, path);
-    }
-
-    private static Optional<Path> detectLocalBuildDist() {
-        Path projectRoot = findProjectRoot();
-        if (projectRoot == null) {
-            return Optional.empty();
-        }
-        Path installRoot = projectRoot.resolve(BUILT_INSTALL_RELATIVE);
-        if (!Files.isDirectory(installRoot)) {
-            return Optional.empty();
-        }
-        try (DirectoryStream<Path> stream = Files.newDirectoryStream(installRoot, Files::isDirectory)) {
-            for (Path candidate : stream) {
-                if (Files.isDirectory(candidate.resolve("lib"))) {
-                    return Optional.of(candidate);
-                }
-            }
-        } catch (IOException ignored) {
-        }
-        return Optional.empty();
-    }
-
-    private static Path findProjectRoot() {
-        for (Path dir = Path.of("").toAbsolutePath(); dir != null; dir = dir.getParent()) {
-            if (Files.isRegularFile(dir.resolve("settings.gradle"))
-                    || Files.isRegularFile(dir.resolve("settings.gradle.kts"))) {
-                return dir;
-            }
-        }
-        return null;
+        return new DeployedAgentLauncher(profileName, path);
     }
 
     // ---------------------------------------------------------------------------------------
@@ -488,17 +438,9 @@ public final class DeployedAgentLauncher {
      * into the launcher args when loose trust PEMs are present under {@code path/conf/}:
      * {@code path/conf/workato.properties} is read, each PEM listed under
      * {@code gateway.ca.file} is resolved as a sibling of {@code cert.pem}, and those files
-     * are passed in. Two scenarios use this:
-     *
-     * <ul>
-     *     <li><strong>Pointing an otherwise self-consistent dist at a different gateway
-     *         environment</strong> without rebuilding its jars — drop
-     *         {@code workato.properties} + the named {@code root_ca_*.pem} files into
-     *         {@code conf/}.</li>
-     *     <li><strong>Local-build fallback mode</strong> ({@code path/lib/} absent): the jars
-     *         come from the locally built agent whose bundled trust store may not match the
-     *         gateway the external cert is bound to; the loose PEMs supply the right one.</li>
-     * </ul>
+     * are passed in. The user-visible scenario is <strong>pointing an otherwise self-consistent
+     * dist at a different gateway environment</strong> without rebuilding its jars — drop
+     * {@code workato.properties} + the named {@code root_ca_*.pem} files into {@code conf/}.
      *
      * <p>If no loose {@code workato.properties} is present this method is a no-op — the
      * agent's own classloader resolves the trust-store from its jars. An explicit
@@ -515,7 +457,7 @@ public final class DeployedAgentLauncher {
     }
 
     private List<Path> findLooseTrustCertsInConf() {
-        Path conf = confPath.resolve("conf");
+        Path conf = path.resolve("conf");
         if (!Files.isDirectory(conf)) {
             return List.of();
         }
@@ -744,7 +686,7 @@ public final class DeployedAgentLauncher {
 
     /**
      * Base {@code config.yml} to merge the generated extension profile(s) into. Defaults to
-     * {@code {distPath}/conf/config.yml} when that file exists; otherwise starts from an empty
+     * {@code {path}/conf/config.yml} when that file exists; otherwise starts from an empty
      * root.
      */
     public DeployedAgentLauncher baseConfig(Path path) {
@@ -774,11 +716,11 @@ public final class DeployedAgentLauncher {
         rejectConflictingArg(OPTION_CONF,
                 "An extension profile is always generated; remove --conf from argument(...)"
                         + " or use baseConfig(Path) to specify the template to merge into.");
-        Path generatedConfig = writeMergedConfig(confPath);
+        Path generatedConfig = writeMergedConfig(path);
         effectiveArgs.add(OPTION_CONF);
         effectiveArgs.add(generatedConfig.toString());
 
-        injectAbsoluteCertPaths(confPath, effectiveArgs);
+        injectAbsoluteCertPaths(path, effectiveArgs);
         injectExternalTrustCerts(effectiveArgs);
 
         logStartupSummary(effectiveArgs, effectivePort);
@@ -889,20 +831,19 @@ public final class DeployedAgentLauncher {
     }
 
     /**
-     * Emits an INFO summary of exactly how the agent will execute: jars source (deployed vs
-     * local-build fallback), conf source, base {@code config.yml}, {@code workato.properties}
-     * override, gateway trust-store origin, run mode (local HTTP vs Workato gateway),
-     * registered extension profiles, and user-supplied launcher args / system properties. Lets
-     * the test author verify at a glance that the agent is wired the way they expect, without
-     * having to parse the launcher CLI by hand.
+     * Emits an INFO summary of exactly how the agent will execute: jars source, conf source,
+     * base {@code config.yml}, {@code workato.properties} override, gateway trust-store origin,
+     * run mode (local HTTP vs Workato gateway), registered extension profiles, and
+     * user-supplied launcher args / system properties. Lets the test author verify at a glance
+     * that the agent is wired the way they expect, without having to parse the launcher CLI by
+     * hand.
      */
     private void logStartupSummary(List<String> effectiveArgs, int effectivePort) {
-        boolean fallback = !distPath.equals(confPath);
         Path effectiveBaseConfig = baseConfigPath != null
                 ? baseConfigPath
-                : confPath.resolve("conf").resolve("config.yml");
+                : path.resolve("conf").resolve("config.yml");
         boolean baseConfigPresent = Files.isRegularFile(effectiveBaseConfig);
-        Path looseWorkatoProperties = confPath.resolve("conf").resolve(WORKATO_PROPERTIES_RESOURCE);
+        Path looseWorkatoProperties = path.resolve("conf").resolve(WORKATO_PROPERTIES_RESOURCE);
         boolean workatoPropertiesOverridden = Files.isRegularFile(looseWorkatoProperties)
                 && !containsOption(arguments, OPTION_WORKATO_PROPERTIES);
         String trustStore = describeTrustStore(effectiveArgs);
@@ -924,10 +865,8 @@ public final class DeployedAgentLauncher {
             others.remove(profileName);
             sb.append("\n  foreign profiles    = ").append(others);
         }
-        sb.append("\n  jars from           = ").append(distPath.resolve("lib"))
-                .append(fallback ? "  (local-build fallback — no lib/ under " + confPath + ")"
-                        : "  (deployed agent at path)");
-        sb.append("\n  conf from           = ").append(confPath.resolve("conf"));
+        sb.append("\n  jars from           = ").append(path.resolve("lib"));
+        sb.append("\n  conf from           = ").append(path.resolve("conf"));
         sb.append("\n  base config.yml     = ").append(baseConfigPresent ? effectiveBaseConfig
                 : "<none — starting from empty root>");
         sb.append("\n  generated config    = ").append(effectiveArgs.get(effectiveArgs.indexOf(OPTION_CONF) + 1));
@@ -988,14 +927,14 @@ public final class DeployedAgentLauncher {
     // ---------------------------------------------------------------------------------------
 
     private Path resolveDistPath() {
-        if (!Files.isDirectory(distPath)) {
-            throw new IllegalStateException("Agent distribution path is not a directory: " + distPath);
+        if (!Files.isDirectory(path)) {
+            throw new IllegalStateException("Agent distribution path is not a directory: " + path);
         }
-        if (!Files.isDirectory(distPath.resolve("lib"))) {
+        if (!Files.isDirectory(path.resolve("lib"))) {
             throw new IllegalStateException(
-                    "Agent distribution path has no lib/ subdirectory: " + distPath);
+                    "Agent distribution path has no lib/ subdirectory: " + path);
         }
-        return distPath;
+        return path;
     }
 
     private List<URL> buildClasspath(Path dist) {

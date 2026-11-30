@@ -546,7 +546,7 @@ into the agent's own copies.
 ```java
 public final class DeployedAgentLauncher {
 
-    // Single factory — covers both deployed-dist and local-build-fallback cases.
+    // Single factory — path must point at a deployed-dist root (lib/ + conf/).
     public static DeployedAgentLauncher create(String profileName, Path path);
 
     // Default-profile builder methods (target the profile passed to create).
@@ -673,23 +673,19 @@ new URLClassLoader(composite, ClassLoader.getPlatformClassLoader());
   the same `Class<?>` instance — no cross-loader `ClassCastException` when the
   test references `MyController.class`.
 
-#### 3. Deployed-vs-local-build auto-fallback in `create(profileName, path)`
+#### 3. Deployed-dist factory `create(profileName, path)`
 
-Single factory, resolution order:
+`path` must point at a deployed agent root: jars from `path/lib/` +
+`path/lib_ext/`, activation certs and the base `config.yml` from
+`path/conf/`. Absent `path/lib/` → `IllegalStateException` at factory time.
 
-1. `path/lib/` exists → treat `path` as a deployed agent. Jars from
-   `path/lib/` + `path/lib_ext/`, certs + base `config.yml` from `path/conf/`.
-2. `path/lib/` absent → fall back to the locally-built agent at
-   `modules/agent-launcher/build/install/*` (auto-discovered via
-   `settings.gradle` walk) for jars; certs + base `config.yml` still come from
-   `path/conf/`.
-3. Neither available → `IllegalStateException` naming both failure modes.
-
-Replaces the previous two-factory API (`create` + `createWithLocalDist`). The
-old "local libs against a full external dist's bundled trust-store" scenario
-is no longer supported — the `path/lib/` check is a clean signal to pick
-layout. If someone really needs the old split-dist behaviour they can delete
-`path/lib/` or point `path` at a conf-only directory.
+This workspace publishes `-api` and `-test` as libraries consumed by the
+agent as compiled artifacts — there is no `agent-launcher` source sitting
+next to extension-test. An earlier revision shipped a "local-build fallback"
+that walked up from CWD looking for `modules/agent-launcher/build/install/*`;
+it was a vestige from when extension-test lived inside the OPA repo and had
+nowhere to resolve to in the new layout. Dropped — `path` is now the only
+way in.
 
 #### 4. Absolute cert-path injection via `--key` / `--pem` / `--key-id` / `--workato-properties`
 
@@ -719,20 +715,15 @@ different gateway environment without rebuilding its jars.
 
 #### 6. Loose trust-store override — `--cert /abs/f1|/abs/f2`
 
-Only strategy left in `injectExternalTrustCerts` after the merge in #3: read
-`gateway.ca.file` from the loose `path/conf/workato.properties`, resolve each
-PEM as a sibling of `cert.pem`, append `--cert`.
+`injectExternalTrustCerts` reads `gateway.ca.file` from the loose
+`path/conf/workato.properties`, resolves each PEM as a sibling of
+`cert.pem`, and appends `--cert`.
 
-Used by two user-visible scenarios: (a) local-build fallback where the local
-jars' bundled trust bundle may not match the gateway the external cert is
-bound to, (b) a self-consistent dist redirected at a different gateway. If no
-loose `workato.properties` → this is a no-op and the agent's own classloader
-resolves the trust store from its jars (the correct behaviour for a
-self-consistent dist with no overrides).
-
-Dropped: the "jar extraction" strategy that extracted PEMs from the external
-dist's `lib/*.jar`. It only mattered for the deprecated split-dist mode
-(#3) — merging factories dropped its only consumer.
+Used to redirect a self-consistent dist at a different gateway environment
+without rebuilding its jars. If no loose `workato.properties` is present →
+this is a no-op and the agent's own classloader resolves the trust store
+from its jars (the correct behaviour for a self-consistent dist with no
+overrides).
 
 #### 7. System.out tee + stdout log scanning
 
@@ -801,10 +792,10 @@ request through a bare `HttpClient`.
 #### 10. Startup INFO summary
 
 `logStartupSummary(effectiveArgs, port)` emits a single multi-line INFO line
-just before `Launcher.start`, listing: profile + controller, jars source
-(deployed vs local-build fallback), conf source, base `config.yml` path,
-loose `workato.properties` override (or jar-bundled default), gateway
-trust-store origin (loose / jar-bundled / explicit --cert), run mode,
+just before `Launcher.start`, listing: profile + controller, jars source,
+conf source, base `config.yml` path, loose `workato.properties` override
+(or jar-bundled default), gateway trust-store origin (loose / jar-bundled /
+explicit --cert), run mode,
 foreign profiles, user-supplied system properties and launcher args.
 
 Lets the test author verify at a glance the agent is wired as expected,

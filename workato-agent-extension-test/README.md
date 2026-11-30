@@ -606,14 +606,14 @@ Pick one of the two modes based on what you are verifying.
 
 ### Which dist layout do I need?
 
-The `path` you hand to `create(profile, path)` can take three shapes. Match
-your situation to one:
+The `path` you hand to `create(profile, path)` must point at a deployed
+agent dist (a directory with `lib/` + `conf/`). Match your situation to one
+of the two shapes:
 
-| Your situation                                                                                                                                                        | `path` points at                                              | Which jars run?                                                   |
-|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------|-------------------------------------------------------------------|
-| **You received a dist** (download, tarball, Docker image contents) with its own `lib/` + `conf/`, and you want to verify your extension on it as-is.                  | the dist root                                                 | the dist's own jars                                               |
-| **You only have activation certs** (and optionally a loose `workato.properties` / `root_ca_*.pem` bundle), and want to run the extension against your current source. | a loose conf directory (just `conf/`, no `lib/`)              | the locally-built agent — `./gradlew :agent-launcher:installDist` |
-| **You received a dist** but want to retarget it at a different gateway environment (preview vs prod, dev-env, …) without rebuilding its jars.                         | the dist root; drop a loose `workato.properties` into `conf/` | the dist's own jars (plus loose overrides for gateway / trust)    |
+| Your situation                                                                                                                                       | `path` points at                                              | Which jars run?                                                |
+|------------------------------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------|----------------------------------------------------------------|
+| **You received a dist** (download, tarball, Docker image contents) with its own `lib/` + `conf/`, and you want to verify your extension on it as-is. | the dist root                                                 | the dist's own jars                                            |
+| **You received a dist** but want to retarget it at a different gateway environment (preview vs prod, dev-env, …) without rebuilding its jars.        | the dist root; drop a loose `workato.properties` into `conf/` | the dist's own jars (plus loose overrides for gateway / trust) |
 
 Shape of each on-disk layout:
 
@@ -628,15 +628,7 @@ Shape of each on-disk layout:
         cert.key, cert.pem                 # REQUIRED (activation)
         config.yml
 
-# Shape B — loose conf only (triggers local-build fallback)
-/opt/workato-conf/
-    conf/
-        cert.key, cert.pem                 # REQUIRED (activation)
-        config.yml                         # optional
-        workato.properties                 # REQUIRED here — supplies gateway target + trust CAs
-        root_ca_*.pem                      # REQUIRED — PEMs named in workato.properties
-
-# Shape C — full dist with loose overrides (point an existing dist at a different gateway)
+# Shape B — full dist with loose overrides (point an existing dist at a different gateway)
 /opt/workato-agent/
     lib/
         …
@@ -647,9 +639,10 @@ Shape of each on-disk layout:
         root_ca_*.pem                      # PEMs named in workato.properties
 ```
 
-For all three shapes, if `conf/workato.properties` is present the launcher
+For both shapes, if `conf/workato.properties` is present the launcher
 auto-injects `--workato-properties <abs path>` + `--cert /abs/*.pem|…`; see
-**Overriding `workato.properties` and the gateway trust-store** below.
+**Overriding `workato.properties` and the gateway trust-store** below. If
+`path/lib/` is missing, `create(...)` fails fast with `IllegalStateException`.
 
 ### Example — direct local HTTP access (in-process smoke test)
 
@@ -715,29 +708,6 @@ captured buffer for the `"Connected to gateway"` INFO line that production
 `run.sh` also emits when activation is healthy. Times out if the handshake
 does not complete (bad cert, blocked egress, offline gateway).
 
-### Local-build fallback — using Shape B
-
-When you only have activation certs (no deployed `lib/`) and want the agent
-to run against your current `agent-core` / `extension-api` source instead of
-a packaged dist, run `./gradlew :agent-launcher:installDist` once; the
-launcher auto-discovers the output under
-`modules/agent-launcher/build/install/*` and uses those jars whenever
-`path/lib/` is missing. If `path/lib/` is absent *and* no local build is on
-disk, `create(...)` fails fast with `IllegalStateException` naming both
-failure modes.
-
-```java
-try(DeployedAgentLauncher.RunningAgent agent = DeployedAgentLauncher.create(
-                "my-profile",
-                Paths.get("/opt/workato-conf"))        // Shape B — no lib/, triggers local-build fallback
-        .controllerClass(MyController.class)
-        .start()){
-        agent.
-
-awaitGatewayConnected(Duration.ofSeconds(60));
-        }
-```
-
 ### Overriding `workato.properties` and the gateway trust-store
 
 By default the agent reads `workato.properties` once at startup from the
@@ -774,15 +744,12 @@ agent.default.gateway=sg3.preview.workato.com|sg4.preview.workato.com
 gateway.ca.file=root_ca_preview.pem|root_ca-v20240530-10y-preview.pem
 ```
 
-Two situations make the jar-bundled trust-store the wrong one:
-
-- **Local-build fallback** (Shape B): the local build's jars (usually prod)
-  do not trust the server certificate chain of the gateway the external
-  cert is bound to (usually not prod). TLS handshake fails with
-  `"unable to find valid certification path to requested target"`.
-- **Pointing a self-consistent dist at a different gateway environment**
-  (preview, dev-env, …) without rebuilding its jars. Dropping
-  `workato.properties` + `root_ca_*.pem` files into `conf/` is enough.
+The jar-bundled trust-store is the wrong one when you want to **point a
+self-consistent dist at a different gateway environment** (preview, dev-env,
+…) without rebuilding its jars. Dropping `workato.properties` +
+`root_ca_*.pem` files into `conf/` is enough — TLS handshakes against the
+redirected gateway stop failing with `"unable to find valid certification
+path to requested target"`.
 
 Expected layout for the loose-conf override:
 
@@ -976,21 +943,21 @@ are unaffected.
 
 ## Troubleshooting
 
-| Symptom                                                                                                                                        | Likely cause                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-|------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `IllegalStateException: Harness has not been started — call start() or use @RegisterExtension`                                                 | You called `mockMvc()` / `agentExtension()` before `start()`. Either register the harness with `@RegisterExtension` or call `.start()` in your own `@BeforeAll`.                                                                                                                                                                                                                                                                                                           |
-| `IllegalStateException: controller(...) may be called only once per harness`                                                                   | You chained `.controller(X.class)` and `.controller(y)` on the same harness. Pick one; the harness holds exactly one controller per instance.                                                                                                                                                                                                                                                                                                                              |
-| `IllegalStateException: A controller must be available — call .controller(...), or load a YAML whose extensions.{p} section …`                 | Neither `.controller(...)` was called nor the YAML section carries a `controller:` / `controllerClass:` key.                                                                                                                                                                                                                                                                                                                                                               |
-| `IllegalStateException: Controller class declared in YAML for extension '{p}' is not on the test classpath: {class}`                           | YAML `controller:` names a class that cannot be loaded by the test classloader (typo or missing dependency).                                                                                                                                                                                                                                                                                                                                                               |
-| `IllegalStateException: Overloaded method {name} on {Class} — the method-reference form does not disambiguate overloads …`                     | Two methods share the same name on the controller. Use the string form `agent.urlFor("/op")`.                                                                                                                                                                                                                                                                                                                                                                              |
-| `IllegalStateException: No HTTP method inferable from annotations on …`                                                                        | The controller method has no `@GetMapping` / `@PostMapping` / … and no `@RequestMapping(method = ...)`. Add one, or use the string form.                                                                                                                                                                                                                                                                                                                                   |
-| `@PathVariable id` arrives as `arg0` / substitution does not replace `{id}` in the URL                                                         | Controller compiled without `-parameters`. Declare the name explicitly: `@PathVariable("id") String id`.                                                                                                                                                                                                                                                                                                                                                                   |
-| `404` with `MockMvcMatchers.status().isNotFound()` on a correct-looking path                                                                   | You asserted against the raw servlet path (`/op`) instead of the prefixed URL. Use `agent.urlFor("/op")` or `agent.request(Controller::method)`.                                                                                                                                                                                                                                                                                                                           |
-| `NoSuchBeanDefinitionException` when the controller autowires a service                                                                        | You did not register the service with `.bean(name, instance)`, `.configuration(cfg.class)`, or `.parentContext(ctx)`. The harness context does not scan — nothing is implicit.                                                                                                                                                                                                                                                                                             |
-| **`DeployedAgentLauncher`** — `Agent SSL context is incomplete` on startup                                                                     | The dist's `conf/cert.pem` / `conf/cert.key` are missing or unreadable. Full gateway mode requires an activated distribution; call `openLocalAccess()` if you only need direct local HTTP.                                                                                                                                                                                                                                                                                 |
-| **`DeployedAgentLauncher`** — direct local HTTP works but Workato cloud does not see the agent                                                 | By design. `--connector-listen` (set by `openLocalAccess(...)`) triggers `AgentEnabled.isEnabled() == false`, which suppresses the outbound gateway beans. Switch to full gateway mode (omit `openLocalAccess(...)`) and verify with `awaitGatewayConnected(Duration)`.                                                                                                                                                                                                    |
-| **`DeployedAgentLauncher`** — `java.util.concurrent.TimeoutException` from `awaitGatewayConnected`                                             | The agent is not completing the mTLS handshake within the budget. Check cert files are present and valid, egress to the gateway host is open, and the dist is actually activated for your workspace.                                                                                                                                                                                                                                                                       |
-| **`DeployedAgentLauncher`** — `NoClassDefFoundError: com/workato/agent/extension/api/AgentExtensionV1`                                         | The dist is older than the extension API your controller compiles against. Either use a newer dist, point `path` at a loose-conf directory (no `lib/`) so the local-build fallback supplies the current jars, or avoid `AgentExtensionV1` in the test controller (configure via `@Value("${…}")` only).                                                                                                                                                                    |
-| **`DeployedAgentLauncher`** — `GatewayCheck` fails with `"unable to find valid certification path to requested target"` (local-build fallback) | The local build's `workato.properties / gateway.ca.file` targets a different environment than the external cert does (e.g., prod jars + preview cert). The loose-conf trust override expects every PEM listed in `gateway.ca.file` to actually be present under `path/conf/` — missing files are skipped silently and partial chains fail validation. Verify the layout, or pass `--cert /abs/path.pem` manually via `argument(...)` to override.                          |
-| **`DeployedAgentLauncher`** — `Agent version: X` in the log is not the version you expect from the dist's jar name                             | The agent's `Config.init` only reads `workato.properties` from the jar classpath; the one in `conf/` is ignored by default. The launcher auto-injects `--workato-properties <abs path>` when it finds `path/conf/workato.properties`, which makes every entry (`agent.version`, `agent.default.gateway`, `gateway.ca.file`, …) override the jar's. Verify the loose file exists next to `cert.pem`; or pass `--workato-properties /abs/path` manually via `argument(...)`. |
-| **`DeployedAgentLauncher`** — second `start()` in the same JVM fails or hangs                                                                  | The agent's `Launcher` state machine does not allow a re-start. Run each `DeployedAgentLauncher`-driven test in its own JVM (one `@Test` method per Gradle invocation).                                                                                                                                                                                                                                                                                                    |
+| Symptom                                                                                                                        | Likely cause                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+|--------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `IllegalStateException: Harness has not been started — call start() or use @RegisterExtension`                                 | You called `mockMvc()` / `agentExtension()` before `start()`. Either register the harness with `@RegisterExtension` or call `.start()` in your own `@BeforeAll`.                                                                                                                                                                                                                                                                                                           |
+| `IllegalStateException: controller(...) may be called only once per harness`                                                   | You chained `.controller(X.class)` and `.controller(y)` on the same harness. Pick one; the harness holds exactly one controller per instance.                                                                                                                                                                                                                                                                                                                              |
+| `IllegalStateException: A controller must be available — call .controller(...), or load a YAML whose extensions.{p} section …` | Neither `.controller(...)` was called nor the YAML section carries a `controller:` / `controllerClass:` key.                                                                                                                                                                                                                                                                                                                                                               |
+| `IllegalStateException: Controller class declared in YAML for extension '{p}' is not on the test classpath: {class}`           | YAML `controller:` names a class that cannot be loaded by the test classloader (typo or missing dependency).                                                                                                                                                                                                                                                                                                                                                               |
+| `IllegalStateException: Overloaded method {name} on {Class} — the method-reference form does not disambiguate overloads …`     | Two methods share the same name on the controller. Use the string form `agent.urlFor("/op")`.                                                                                                                                                                                                                                                                                                                                                                              |
+| `IllegalStateException: No HTTP method inferable from annotations on …`                                                        | The controller method has no `@GetMapping` / `@PostMapping` / … and no `@RequestMapping(method = ...)`. Add one, or use the string form.                                                                                                                                                                                                                                                                                                                                   |
+| `@PathVariable id` arrives as `arg0` / substitution does not replace `{id}` in the URL                                         | Controller compiled without `-parameters`. Declare the name explicitly: `@PathVariable("id") String id`.                                                                                                                                                                                                                                                                                                                                                                   |
+| `404` with `MockMvcMatchers.status().isNotFound()` on a correct-looking path                                                   | You asserted against the raw servlet path (`/op`) instead of the prefixed URL. Use `agent.urlFor("/op")` or `agent.request(Controller::method)`.                                                                                                                                                                                                                                                                                                                           |
+| `NoSuchBeanDefinitionException` when the controller autowires a service                                                        | You did not register the service with `.bean(name, instance)`, `.configuration(cfg.class)`, or `.parentContext(ctx)`. The harness context does not scan — nothing is implicit.                                                                                                                                                                                                                                                                                             |
+| **`DeployedAgentLauncher`** — `Agent SSL context is incomplete` on startup                                                     | The dist's `conf/cert.pem` / `conf/cert.key` are missing or unreadable. Full gateway mode requires an activated distribution; call `openLocalAccess()` if you only need direct local HTTP.                                                                                                                                                                                                                                                                                 |
+| **`DeployedAgentLauncher`** — direct local HTTP works but Workato cloud does not see the agent                                 | By design. `--connector-listen` (set by `openLocalAccess(...)`) triggers `AgentEnabled.isEnabled() == false`, which suppresses the outbound gateway beans. Switch to full gateway mode (omit `openLocalAccess(...)`) and verify with `awaitGatewayConnected(Duration)`.                                                                                                                                                                                                    |
+| **`DeployedAgentLauncher`** — `java.util.concurrent.TimeoutException` from `awaitGatewayConnected`                             | The agent is not completing the mTLS handshake within the budget. Check cert files are present and valid, egress to the gateway host is open, and the dist is actually activated for your workspace.                                                                                                                                                                                                                                                                       |
+| **`DeployedAgentLauncher`** — `NoClassDefFoundError: com/workato/agent/extension/api/AgentExtensionV1`                         | The dist is older than the extension API your controller compiles against. Either use a newer dist, or avoid `AgentExtensionV1` in the test controller (configure via `@Value("${…}")` only).                                                                                                                                                                                                                                                                              |
+| **`DeployedAgentLauncher`** — `GatewayCheck` fails with `"unable to find valid certification path to requested target"`        | The dist's `workato.properties / gateway.ca.file` targets a different environment than the external cert does (e.g., prod jars + preview cert). The loose-conf trust override expects every PEM listed in `gateway.ca.file` to actually be present under `path/conf/` — missing files are skipped silently and partial chains fail validation. Verify the layout, or pass `--cert /abs/path.pem` manually via `argument(...)` to override.                                 |
+| **`DeployedAgentLauncher`** — `Agent version: X` in the log is not the version you expect from the dist's jar name             | The agent's `Config.init` only reads `workato.properties` from the jar classpath; the one in `conf/` is ignored by default. The launcher auto-injects `--workato-properties <abs path>` when it finds `path/conf/workato.properties`, which makes every entry (`agent.version`, `agent.default.gateway`, `gateway.ca.file`, …) override the jar's. Verify the loose file exists next to `cert.pem`; or pass `--workato-properties /abs/path` manually via `argument(...)`. |
+| **`DeployedAgentLauncher`** — second `start()` in the same JVM fails or hangs                                                  | The agent's `Launcher` state machine does not allow a re-start. Run each `DeployedAgentLauncher`-driven test in its own JVM (one `@Test` method per Gradle invocation).                                                                                                                                                                                                                                                                                                    |
