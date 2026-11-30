@@ -19,6 +19,6 @@ class TimerConnectorRspecTest {
     @Test
     @DisplayName("Timer connector RSpec suite passes")
     void timerConnectorRspecSuitePasses() {
-        ConnectorRspecRunner.runAndAssertPasses("timer", "workato-agent-extension-demo");
+        ConnectorRspecRunner.runAndAssertPasses();
     }
 }

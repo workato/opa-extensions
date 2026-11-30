@@ -134,7 +134,11 @@ Current connectors (deliverable → test project):
 - **One JUnit test per spec file, no per-spec Gradle tasks.** Each
   `src/test/ruby/<name>/spec/connector_spec.rb` has a sibling
   `src/test/java/.../demo/<name>/<Name>ConnectorRspecTest.java` that calls
-  `ConnectorRspecRunner.runAndAssertPasses("<name>", "workato-agent-extension-demo")`
+  `ConnectorRspecRunner.runAndAssertPasses()` — zero-arg; the runner derives
+  the connector name from the test's package (last segment) and the module
+  marker from the test class's code source. The convention that keeps this
+  working is: one Java package per connector, matching the subdir name under
+  `src/test/ruby/`.
   (the runner lives in `workato-agent-extension-test`, forks `bundle exec rspec`
   in the right working dir, inherits stdout/stderr). Any new `*_spec.rb` therefore
   needs: (a) its own `<Name>ConnectorRspecTest` class in the matching Java package,

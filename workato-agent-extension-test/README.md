@@ -1011,11 +1011,16 @@ task.
 import com.workato.agent.extension.test.ConnectorRspecRunner;
 import org.junit.jupiter.api.Test;
 
+// Test class sits in package com.example.myconnector.
+// Convention: one Java package per Ruby connector — matching the
+// src/test/ruby/myconnector/ layout.
 class MyConnectorRspecTest {
     @Test
     void rspecSuitePasses() {
-        // Forks `bundle exec rspec` in src/test/ruby/my-connector/.
-        ConnectorRspecRunner.runAndAssertPasses("my-connector", "my-module");
+        // Both parameters are auto-detected from this class:
+        //   connectorSubdir = "myconnector"  (last package segment)
+        //   moduleMarker    = "my-module"    (ancestor dir with build.gradle)
+        ConnectorRspecRunner.runAndAssertPasses();
     }
 }
 ```
@@ -1024,9 +1029,20 @@ The runner locates `bundle` the same way the module's `rubyBundleInstall`
 Gradle task does — `$BUNDLE_BIN` override, then asdf shim (only when
 `~/.asdf/installs/ruby/3.4.x/` has a matching install), otherwise plain
 `bundle` on `PATH`. The connector's `src/test/ruby/<name>/` is located by
-walking up from the JUnit working directory; the second argument
-(`moduleMarker`) is a hint for IDE run-configs that pin CWD to the
-workspace root instead of the module root.
+walking up from the JUnit working directory, biased by the detected
+module marker so the IDE finds the right sub-module even when it pins
+CWD to the workspace root.
+
+The zero-arg overload (shown above) is the recommended form — both
+parameters follow a project convention (one Java package per connector,
+test class under the matching package) and derive themselves from the
+caller. One-arg
+`runAndAssertPasses(connectorSubdir)` and two-arg
+`runAndAssertPasses(connectorSubdir, moduleMarker)` overloads exist for
+the rare cases where auto-detection cannot work — caller in the default
+package, dynamic classloader without a filesystem code source, or a jar
+outside any Gradle module. Each failure case throws a clear
+`IllegalStateException` naming the overload to switch to.
 
 Stdout and stderr from the child are inherited, so a failing spec's
 backtrace lands in the IDE test runner's console the same way `bundle

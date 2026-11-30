@@ -4,8 +4,11 @@
 package com.workato.agent.extension.test;
 
 import java.io.IOException;
+import java.net.URISyntaxException;
+import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.CodeSource;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
@@ -80,6 +83,48 @@ public final class ConnectorRspecRunner {
     }
 
     /**
+     * Zero-argument shortcut — both parameters are auto-detected from the calling
+     * test class:
+     * <ul>
+     *     <li>{@code connectorSubdir} = the last segment of the caller's package name.
+     *         For {@code com.workato.agent.extension.demo.config.ConfigConnectorRspecTest}
+     *         this is {@code "config"}. Convention is enforced indirectly — if the
+     *         detected name does not match any {@code src/test/ruby/<name>/} dir,
+     *         {@link #run} fails at directory-resolution time with a clear message.</li>
+     *     <li>{@code moduleMarker} = the directory name of the ancestor directory
+     *         that owns a {@code build.gradle} / {@code build.gradle.kts}, walking up
+     *         from the caller's code-source URL.</li>
+     * </ul>
+     *
+     * <p>The caller is the first stack frame outside {@code ConnectorRspecRunner}
+     * (the {@code @Test} method invoking this call). If either detection fails,
+     * {@link IllegalStateException} is thrown with a message pointing at the
+     * {@link #runAndAssertPasses(String)} or {@link #runAndAssertPasses(String, String)}
+     * overload to use instead.
+     */
+    public static void runAndAssertPasses() {
+        Class<?> caller = findCallerClass();
+        runAndAssertPasses(detectConnectorSubdir(caller), detectModuleMarker(caller), DEFAULT_TIMEOUT);
+    }
+
+    /**
+     * Shortcut for {@link #runAndAssertPasses(String, String)} that auto-detects
+     * {@code moduleMarker} by walking up from the calling test class's code-source
+     * URL until a sibling {@code build.gradle} / {@code build.gradle.kts} is found —
+     * that directory is the Gradle module, and its name is the marker.
+     *
+     * <p>The caller is the first stack frame outside {@code ConnectorRspecRunner}.
+     * Normally that is the {@code @Test} method invoking this call; if the detection
+     * fails (class loaded from a jar with no filesystem code source, caller not
+     * sitting inside a Gradle module, …), an {@link IllegalStateException} is
+     * thrown with a message that tells the author to fall back to the explicit
+     * {@link #runAndAssertPasses(String, String)} overload.
+     */
+    public static void runAndAssertPasses(String connectorSubdir) {
+        runAndAssertPasses(connectorSubdir, detectModuleMarker(findCallerClass()), DEFAULT_TIMEOUT);
+    }
+
+    /**
      * Runs {@code bundle exec rspec} and fails the JUnit test with
      * {@link org.junit.jupiter.api.Assertions#assertEquals(int, int, String) assertEquals(0, exit, …)}
      * if the suite does not pass. Default timeout is 10 minutes.
@@ -89,7 +134,9 @@ public final class ConnectorRspecRunner {
      * @param moduleMarker    the Gradle module's directory name (e.g.
      *                        {@code "workato-agent-extension-demo"}); used as a secondary hint
      *                        when walking up from CWD. Pass {@code null} to walk without the
-     *                        module hint (works when CWD is already the module root).
+     *                        module hint (works when CWD is already the module root), or use
+     *                        {@link #runAndAssertPasses(String)} to let the runner detect it
+     *                        from the caller's code source.
      */
     public static void runAndAssertPasses(String connectorSubdir, String moduleMarker) {
         runAndAssertPasses(connectorSubdir, moduleMarker, DEFAULT_TIMEOUT);
@@ -214,5 +261,72 @@ public final class ConnectorRspecRunner {
             }
         }
         return Integer.compare(ap.size(), bp.size());
+    }
+
+    /**
+     * Walks the thread stack and returns the first class that is not
+     * {@code ConnectorRspecRunner} — normally the {@code @Test} method's declaring
+     * class.
+     */
+    private static Class<?> findCallerClass() {
+        return StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE)
+                .walk(frames -> frames
+                        .map(StackWalker.StackFrame::getDeclaringClass)
+                        .filter(c -> c != ConnectorRspecRunner.class)
+                        .findFirst()
+                        .orElseThrow(() -> new IllegalStateException(
+                                "Cannot detect caller class for auto-detection — "
+                                        + "pass connectorSubdir / moduleMarker explicitly.")));
+    }
+
+    /**
+     * Returns the last segment of {@code caller}'s package name — the convention
+     * is that a {@code ConfigConnectorRspecTest} in package
+     * {@code com.workato.agent.extension.demo.config} drives the suite under
+     * {@code src/test/ruby/config/}.
+     */
+    private static String detectConnectorSubdir(Class<?> caller) {
+        String pkg = caller.getPackageName();
+        if (pkg.isEmpty()) {
+            throw new IllegalStateException("Caller " + caller.getName()
+                    + " is in the default package — cannot auto-detect connectorSubdir."
+                    + " Pass it explicitly to runAndAssertPasses(subdir).");
+        }
+        int lastDot = pkg.lastIndexOf('.');
+        return lastDot < 0 ? pkg : pkg.substring(lastDot + 1);
+    }
+
+    /**
+     * Resolves {@code caller}'s on-disk code source and climbs ancestor
+     * directories until a {@code build.gradle} / {@code build.gradle.kts} is
+     * found. The matching directory's name is the Gradle module marker.
+     */
+    private static String detectModuleMarker(Class<?> caller) {
+        CodeSource cs = caller.getProtectionDomain() == null
+                ? null
+                : caller.getProtectionDomain().getCodeSource();
+        URL location = cs == null ? null : cs.getLocation();
+        if (location == null) {
+            throw new IllegalStateException("Caller " + caller.getName()
+                    + " has no code-source URL — likely loaded from a dynamic classloader. "
+                    + "Pass moduleMarker explicitly to runAndAssertPasses(subdir, marker).");
+        }
+        Path classSourcePath;
+        try {
+            classSourcePath = Path.of(location.toURI()).toAbsolutePath();
+        } catch (URISyntaxException e) {
+            throw new IllegalStateException("Caller code-source URL is not a valid file URI: "
+                    + location + ". Pass moduleMarker explicitly.", e);
+        }
+        for (Path dir = classSourcePath; dir != null; dir = dir.getParent()) {
+            if (Files.isRegularFile(dir.resolve("build.gradle"))
+                    || Files.isRegularFile(dir.resolve("build.gradle.kts"))) {
+                return dir.getFileName().toString();
+            }
+        }
+        throw new IllegalStateException(
+                "Could not locate a Gradle module root (no build.gradle / build.gradle.kts found"
+                        + " walking up from " + classSourcePath + "). Pass moduleMarker"
+                        + " explicitly to runAndAssertPasses(subdir, marker).");
     }
 }

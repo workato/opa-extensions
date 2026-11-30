@@ -860,7 +860,15 @@ Exec tasks — the Java test is the single point of entry for both CI
 
 ```java
 public final class ConnectorRspecRunner {
-    // Default 10-minute timeout.
+    // Zero-arg — auto-detects both parameters from the caller class:
+    //   connectorSubdir = last segment of caller's package name
+    //   moduleMarker    = ancestor dir of caller's code source that owns build.gradle
+    public static void runAndAssertPasses();
+
+    // One-arg — explicit connectorSubdir, moduleMarker auto-detected.
+    public static void runAndAssertPasses(String connectorSubdir);
+
+    // Two-arg — both explicit. Default 10-minute timeout.
     public static void runAndAssertPasses(String connectorSubdir, String moduleMarker);
 
     public static void runAndAssertPasses(String connectorSubdir, String moduleMarker,
@@ -881,14 +889,27 @@ public final class ConnectorRspecRunner {
   the first fork, and `rubyBundleInstall` is the task that does it. Wire it via
   `test.dependsOn rubyBundleInstall`. If the two diverge (shim path renames, a
   new fallback step, …), update both in the same change.
+- **Both parameters are auto-detectable from the caller — prefer the zero-arg
+  overload.** Convention baked into the overload ladder:
+    - `connectorSubdir` defaults to the last segment of the caller's package
+      (`com.workato.agent.extension.demo.config.ConfigConnectorRspecTest` →
+      `"config"`). This formalises the one-package-per-connector layout the
+      demo module already follows.
+    - `moduleMarker` defaults to the directory name of the ancestor that owns a
+      sibling `build.gradle` / `build.gradle.kts`, walking up from the caller's
+      `CodeSource` URL. Resolves the same name whether the test is launched
+      from Gradle (`build/classes/java/test/…`) or an IDE.
+      Both defaults stay correct if the module is renamed, which is why the
+      zero-arg form is the recommended surface. Fall back to the explicit
+      overloads only when the caller sits in the default package, is loaded from
+      a dynamic classloader, or sits in a jar outside a Gradle module — each
+      failure mode throws `IllegalStateException` with a message naming the
+      overload to switch to.
 - **`moduleMarker` is an IDE-CWD hint only.** The walk-up from CWD first tries
   `<ancestor>/src/test/ruby/<connector>/`, then
   `<ancestor>/<moduleMarker>/src/test/ruby/<connector>/`. The second branch
   exists so that `IntelliJ Run → working directory = workspace root` also
-  resolves correctly even for a sub-module's test. Tests that pin their
-  run-config's CWD to the module root don't need the marker (pass `null`),
-  but passing the actual dir name costs nothing and makes the test portable
-  across IDE configurations.
+  resolves correctly even for a sub-module's test.
 - **No per-example filter in Gradle.** The runner forks a whole-suite
   invocation (`bundle exec rspec` with no args) and has no equivalent of the
   deleted `-Pspec=…` plumbing. Developers who need to narrow to one example

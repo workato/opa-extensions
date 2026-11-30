@@ -19,6 +19,6 @@ class ConfigConnectorRspecTest {
     @Test
     @DisplayName("Config connector RSpec suite passes")
     void configConnectorRspecSuitePasses() {
-        ConnectorRspecRunner.runAndAssertPasses("config", "workato-agent-extension-demo");
+        ConnectorRspecRunner.runAndAssertPasses();
     }
 }

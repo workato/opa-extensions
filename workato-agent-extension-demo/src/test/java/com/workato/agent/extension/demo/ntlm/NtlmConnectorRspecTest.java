@@ -19,6 +19,6 @@ class NtlmConnectorRspecTest {
     @Test
     @DisplayName("NTLM connector RSpec suite passes")
     void ntlmConnectorRspecSuitePasses() {
-        ConnectorRspecRunner.runAndAssertPasses("ntlm", "workato-agent-extension-demo");
+        ConnectorRspecRunner.runAndAssertPasses();
     }
 }

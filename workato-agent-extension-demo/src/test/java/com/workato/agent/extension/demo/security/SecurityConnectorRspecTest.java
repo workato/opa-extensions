@@ -19,6 +19,6 @@ class SecurityConnectorRspecTest {
     @Test
     @DisplayName("Security connector RSpec suite passes")
     void securityConnectorRspecSuitePasses() {
-        ConnectorRspecRunner.runAndAssertPasses("security", "workato-agent-extension-demo");
+        ConnectorRspecRunner.runAndAssertPasses();
     }
 }
