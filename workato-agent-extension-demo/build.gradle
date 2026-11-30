@@ -141,9 +141,19 @@ tasks.named('sourcesJar') {
 // ---------------------------------------------------------------------------
 // Ruby custom connectors — Workato SDK (workato-connector-sdk gem).
 // Each connector lives in its own self-contained SDK project under
-// src/main/ruby/<name>/. We run `bundle install` once per project, then
-// `bundle exec rspec` to execute the specs against pre-recorded VCR cassettes.
-// Hooks into `check` so the full build runs the Ruby suite alongside Java.
+// src/main/ruby/<name>/, with a mirror spec dir under src/test/ruby/<name>/.
+//
+// Specs are driven NOT by dedicated Gradle Exec tasks but by per-connector
+// JUnit tests (`<Name>ConnectorRspecTest` under src/test/java/.../demo/<name>/)
+// that call `ConnectorRspecRunner.runAndAssertPasses(...)`. That class, part of
+// the workato-agent-extension-test module, forks `bundle exec rspec` in
+// src/test/ruby/<name>/ and inherits stdout/stderr so a failing example shows
+// up in the Java test runner's output.
+//
+// The only Ruby-specific Gradle step left is `rubyBundleInstall` — it has to
+// run before the Java tests do, otherwise the first `bundle exec rspec` fork
+// fails with "The dependency bundler is not satisfied". Wired via
+// `test.dependsOn rubyBundleInstall` below.
 // ---------------------------------------------------------------------------
 
 // Resolve `bundle` and (if using asdf) the matching ASDF_RUBY_VERSION so the
@@ -194,72 +204,9 @@ task rubyBundleInstall(type: Exec) {
     commandLine bundleBin(), 'install', '--quiet'
 }
 
-// `-Pspec=<filter>` forwards one example-selector to rspec:
-//   -Pspec='posts the payload'           → bundle exec rspec -e 'posts the payload'
-//   -Pspec=spec/connector_spec.rb:12     → bundle exec rspec spec/connector_spec.rb:12
-// Anything containing '/' or ':' is treated as a path (optionally with line);
-// otherwise as a description substring. No filter → the whole suite runs.
-def rspecCommand = { filter ->
-    def cmd = [bundleBin(), 'exec', 'rspec']
-    if (filter) {
-        def f = filter.toString()
-        cmd += (f.contains('/') || f.contains(':')) ? [f] : ['-e', f]
-    }
-    cmd
-}
-
-def rspecDescription = { connectorName ->
-    "RSpec for the ${connectorName} Workato connector. " +
-            'Filter one example: -Pspec="description substring" or -Pspec=spec/connector_spec.rb[:line].'
-}
-
-task securityRspec(type: Exec) {
-    group = 'verification'
-    description = rspecDescription('security')
-    dependsOn rubyBundleInstall
-    workingDir file('src/test/ruby/security')
-    environment rubyEnv()
-    commandLine rspecCommand(project.findProperty('spec'))
-}
-
-task ntlmRspec(type: Exec) {
-    group = 'verification'
-    description = rspecDescription('ntlm')
-    dependsOn rubyBundleInstall
-    workingDir file('src/test/ruby/ntlm')
-    environment rubyEnv()
-    commandLine rspecCommand(project.findProperty('spec'))
-}
-
-task timerRspec(type: Exec) {
-    group = 'verification'
-    description = rspecDescription('timer')
-    dependsOn rubyBundleInstall
-    workingDir file('src/test/ruby/timer')
-    environment rubyEnv()
-    commandLine rspecCommand(project.findProperty('spec'))
-}
-
-task configRspec(type: Exec) {
-    group = 'verification'
-    description = rspecDescription('config')
-    dependsOn rubyBundleInstall
-    workingDir file('src/test/ruby/config')
-    environment rubyEnv()
-    commandLine rspecCommand(project.findProperty('spec'))
-}
-
-task testRubyConnectors {
-    group = 'verification'
-    description = 'Runs RSpec for every Ruby custom connector using VCR cassettes.'
-    dependsOn securityRspec, ntlmRspec, timerRspec, configRspec
-}
-
-// Hook into both `test` and `check` so `./gradlew test` also runs the Ruby suite.
-// finalizedBy (not dependsOn) → Ruby runs after Java regardless of Java outcome,
-// so both failures are visible in one build.
-test.finalizedBy testRubyConnectors
-check.dependsOn testRubyConnectors
+// Gems must be installed before the `*ConnectorRspecTest` Java tests fork
+// `bundle exec rspec`, so `test` depends on the install step.
+test.dependsOn rubyBundleInstall
 
 // ---------------------------------------------------------------------------
 // Publication — the reference extension bundle.

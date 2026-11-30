@@ -131,32 +131,46 @@ Current connectors (deliverable → test project):
   the harness is configured with `record: :none`.
 - When you add an action that calls a new URL, add a new cassette YAML under
   `src/test/resources/tape_library/<name>/` (minimal format: see the existing files).
-- **One Gradle task per spec file.** Today we have `:securityRspec`, `:ntlmRspec`,
-  `:timerRspec`, `:configRspec`. Any new `*_spec.rb` must get its own `:<name>Rspec` task in
-  `build.gradle` (model it on the existing three — same `rubyBundleInstall`
-  dependency, `workingDir` set to the per-connector dir, `commandLine
-  rspecCommand(project.findProperty('spec'))`). This keeps every spec
-  individually runnable from both CLI and the IDE (one Gradle run-config per
-  task), and it makes the `-Pspec=…` filter behave predictably: it narrows an
-  already-scoped task instead of fanning out across every spec in the project.
-- **Mandatory header comment on every spec.** The first non-shebang block
-  of each `*_spec.rb` must spell out how to run it from Gradle *and* from
-  the IDE (both Ruby-plugin and Community/Gradle-delegate paths). Copy the
-  template from `src/test/ruby/security/spec/connector_spec.rb` and swap
-  the task name + an example-description substring. The comment is the
-  single hand-off between a reader of the spec and someone trying to
-  reproduce one failing example — do not skip it.
+- **One JUnit test per spec file, no per-spec Gradle tasks.** Each
+  `src/test/ruby/<name>/spec/connector_spec.rb` has a sibling
+  `src/test/java/.../demo/<name>/<Name>ConnectorRspecTest.java` that calls
+  `ConnectorRspecRunner.runAndAssertPasses("<name>", "workato-agent-extension-demo")`
+  (the runner lives in `workato-agent-extension-test`, forks `bundle exec rspec`
+  in the right working dir, inherits stdout/stderr). Any new `*_spec.rb` therefore
+  needs: (a) its own `<Name>ConnectorRspecTest` class in the matching Java package,
+  (b) nothing in `build.gradle` beyond making sure `rubyBundleInstall` still covers
+  its gems. There is deliberately no `:<name>Rspec` Gradle task any more — the Java
+  test *is* the Gradle hook, and the aggregator Gradle `test` task runs them all.
+- **No `-Pspec=` filter in Gradle.** The old `-Pspec='…'` /
+  `-Pspec=spec/connector_spec.rb:12` property was wired into the deleted
+  `:<name>Rspec` Exec tasks. For narrowing to a single example now, either (a)
+  use IntelliJ's RSpec integration to right-click one example, or (b) go into
+  `src/test/ruby/<name>/` and run `bundle exec rspec -e '…'` or
+  `bundle exec rspec spec/connector_spec.rb:12` directly.
+- **Mandatory header comment on every spec.** The first non-shebang block of
+  each `*_spec.rb` must spell out how to run it from Gradle (via the
+  `<Name>ConnectorRspecTest` JUnit test) *and* from the IDE (both Ruby-plugin
+  and Community/Gradle-delegate paths). Copy the template from
+  `src/test/ruby/security/spec/connector_spec.rb` and swap the connector name.
+  The comment is the single hand-off between a reader of the spec and someone
+  trying to reproduce one failing example — do not skip it.
 
 ## Running tests
 
-- **`./gradlew :workato-agent-extension-demo:test`** — Java JUnit tests only,
-  then (via `finalizedBy`) all three Ruby RSpec suites. Both report per-test
-  output; both failures surface in a single build.
+- **`./gradlew :workato-agent-extension-demo:test`** — Java JUnit tests only.
+  Includes the four `*ConnectorRspecTest` classes, which each fork
+  `bundle exec rspec` in `src/test/ruby/<name>/`, so the Ruby suites run as part
+  of the Java test report. `test.dependsOn rubyBundleInstall` ensures gems are
+  installed first.
 - **`./gradlew :workato-agent-extension-demo:check`** — same as above plus any
   other verification tasks.
-- **`./gradlew :workato-agent-extension-demo:testRubyConnectors`** — all three Ruby suites, no Java.
-- **`./gradlew :workato-agent-extension-demo:securityRspec`** / `:ntlmRspec` / `:timerRspec` / `:configRspec` — one Ruby
-  suite.
+- **`./gradlew :workato-agent-extension-demo:rubyBundleInstall`** — install Ruby
+  gems only (useful when iterating on `Gemfile`; runs automatically before
+  `test`).
+- **One Ruby suite from CLI:** `./gradlew :workato-agent-extension-demo:test
+  --tests '*<Name>ConnectorRspecTest'` (e.g. `*ConfigConnectorRspecTest`).
+- **One Ruby example / file-line from CLI:** no Gradle wiring — `cd
+  src/test/ruby/<name>/ && bundle exec rspec -e '…'` (or `… spec/connector_spec.rb:12`).
 
 ### Writing Java tests
 

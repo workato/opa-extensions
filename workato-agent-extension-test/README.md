@@ -7,7 +7,7 @@
 
 ## What is it?
 
-Two complementary test-time tools for agent extensions:
+Three complementary test-time tools for agent extensions:
 
 - **`AgentExtensionHarness`** (the subject of most of this guide) — a
   Spring-MVC + `MockMvc` harness that lets you **integration-test your
@@ -21,6 +21,11 @@ Two complementary test-time tools for agent extensions:
   real Jetty binding, or an end-to-end mTLS tunnel to the Workato cloud. See
   the dedicated section "Running against the real agent — `DeployedAgentLauncher`"
   below.
+- **`ConnectorRspecRunner`** — forks `bundle exec rspec` from a JUnit test, so
+  the Workato custom connector's Ruby suite that lives alongside your Java
+  extension can be triggered from the same IDE test runner. Equivalent to the
+  per-connector `:<name>Rspec` Gradle tasks. See "Running a Workato
+  connector's RSpec suite — `ConnectorRspecRunner`" below.
 
 ### What `AgentExtensionHarness` covers without starting the agent
 
@@ -991,6 +996,63 @@ controller fire normally. The controller class is loaded by the agent's
 isolated `URLClassLoader`, so the `Class` instance that fires the breakpoint
 is distinct from the one your test code holds, but source-line breakpoints
 are unaffected.
+
+## Running a Workato connector's RSpec suite — `ConnectorRspecRunner`
+
+If your extension ships a Workato custom connector alongside the agent-side
+Java (the standard pattern from `workato-agent-extension-demo/`), you drive
+its RSpec suite through a regular JUnit test. One
+`<Name>ConnectorRspecTest` per connector calls the runner, and that single
+class is the only entry point for both CI (`./gradlew <module>:test`) and
+the IDE's JUnit runner — there is no companion Gradle `:<name>Rspec` Exec
+task.
+
+```java
+import com.workato.agent.extension.test.ConnectorRspecRunner;
+import org.junit.jupiter.api.Test;
+
+class MyConnectorRspecTest {
+    @Test
+    void rspecSuitePasses() {
+        // Forks `bundle exec rspec` in src/test/ruby/my-connector/.
+        ConnectorRspecRunner.runAndAssertPasses("my-connector", "my-module");
+    }
+}
+```
+
+The runner locates `bundle` the same way the module's `rubyBundleInstall`
+Gradle task does — `$BUNDLE_BIN` override, then asdf shim (only when
+`~/.asdf/installs/ruby/3.4.x/` has a matching install), otherwise plain
+`bundle` on `PATH`. The connector's `src/test/ruby/<name>/` is located by
+walking up from the JUnit working directory; the second argument
+(`moduleMarker`) is a hint for IDE run-configs that pin CWD to the
+workspace root instead of the module root.
+
+Stdout and stderr from the child are inherited, so a failing spec's
+backtrace lands in the IDE test runner's console the same way `bundle
+exec rspec` prints it in a terminal.
+
+**Prerequisites.** Ruby 3.4+ with bundler on `PATH` (or an asdf 3.4.x
+install) plus installed gems. Wire this into the consuming module's
+`build.gradle` with `test.dependsOn rubyBundleInstall`, where
+`rubyBundleInstall` is an Exec task that runs `bundle install` against the
+shared `src/test/ruby/Gemfile`:
+
+```groovy
+task rubyBundleInstall(type: Exec) {
+    workingDir file('src/test/ruby')
+    commandLine 'bundle', 'install', '--quiet'
+    // Add the same $BUNDLE_BIN / asdf fallbacks the runner uses if you
+    // rely on them on CI.
+}
+
+test.dependsOn rubyBundleInstall
+```
+
+**Narrowing to one example.** The runner always invokes the whole suite.
+For single-example iteration, drop to the terminal: `cd
+<module>/src/test/ruby/<name>/` and run `bundle exec rspec -e '…'` or
+`bundle exec rspec spec/connector_spec.rb:12` directly.
 
 ## Troubleshooting
 

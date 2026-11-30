@@ -2,18 +2,25 @@
 #
 # How to run this spec
 # --------------------
-# From Gradle (works everywhere, uses the shared src/test/ruby/Gemfile):
-#   ./gradlew :timerRspec                                             # whole file
-#   ./gradlew :timerRspec -Pspec='fire_now'                           # one example by description
-#   ./gradlew :timerRspec -Pspec=spec/connector_spec.rb:12            # one example by file:line
+# Whole suite, via Gradle — the matching JUnit test forks `bundle exec rspec`
+# in this directory (uses the shared src/test/ruby/Gemfile):
+#   ./gradlew :workato-agent-extension-demo:test \
+#       --tests '*TimerConnectorRspecTest'
+#
+# Narrow to one example — no Gradle wrapper for this, drop to the terminal:
+#   cd src/test/ruby/timer
+#   bundle exec rspec                                       # whole file
+#   bundle exec rspec -e 'fire_now'                         # one example by description
+#   bundle exec rspec spec/connector_spec.rb:12             # one example by file:line
 #
 # From IDEA with the JetBrains Ruby plugin (Ultimate / RubyMine):
 #   right-click the gutter triangle on describe/it. Make sure the RSpec
 #   run-config template points Working directory at src/test/ruby/timer
 #   (VCR resolves cassette paths from CWD).
 #
-# From IDEA Community (no Ruby plugin): Run → Edit Configurations → + → Gradle,
-#   Tasks: :timerRspec, Arguments: one of the -Pspec=... forms above.
+# From IDEA Community (no Ruby plugin): right-click TimerConnectorRspecTest
+# in the Java package → Run. The JUnit runner forks `bundle exec rspec` and
+# streams its output to the test console.
 
 CONNECTOR_PATH = File.expand_path('../../../../main/ruby/timer/connector.rb', __dir__).freeze
 

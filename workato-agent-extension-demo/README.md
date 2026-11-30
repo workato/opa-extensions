@@ -273,10 +273,13 @@ The build strips third-party JAR signatures (`META-INF/*.SF` / `*.DSA` /
 Useful standalone Gradle tasks:
 
 - `./gradlew :workato-agent-extension-demo:jar` — build the fat jar only.
-- `./gradlew :workato-agent-extension-demo:test` — run the demo Java tests only.
-- `./gradlew :workato-agent-extension-demo:testRubyConnectors` — run the Ruby suites only.
-- `./gradlew test` — run every module's tests (Java JUnit across api/test/demo + demo's Ruby suites);
-  see the **Testing** sections below for details.
+- `./gradlew :workato-agent-extension-demo:test` — run the demo Java tests,
+  including the four `*ConnectorRspecTest` classes that fork `bundle exec rspec`
+  for each Ruby connector suite.
+- `./gradlew :workato-agent-extension-demo:rubyBundleInstall` — install Ruby gems
+  only (automatic prerequisite of `:test`).
+- `./gradlew test` — run every module's tests (Java JUnit across api/test/demo —
+  the demo's Ruby suites ride in as part of its JUnit layer).
 
 ## Installing the extension to OPA
 
@@ -436,23 +439,29 @@ under `src/test/resources/tape_library/`.
 
 ### Running
 
-| Command                                                                  | What runs                                                            |
-|--------------------------------------------------------------------------|----------------------------------------------------------------------|
-| `./gradlew test`                                                         | Java JUnit **and** every Ruby RSpec suite.                           |
-| `./gradlew testRubyConnectors`                                           | Every Ruby suite (no Java).                                          |
-| `./gradlew :<name>Rspec`                                                 | One Ruby suite — e.g. `:securityRspec`, `:ntlmRspec`, `:timerRspec`. |
-| `./gradlew :<name>Rspec -Pspec='posts the payload'`                      | One example by description substring (forwarded as `-e`).            |
-| `./gradlew :<name>Rspec -Pspec=spec/connector_spec.rb:12`                | One example by file:line (path containing `/` or `:` wins).          |
-| `cd src/test/ruby/<name> && bundle exec rspec [spec_path[:line]] [-e …]` | Fastest local iteration — skips Gradle, full rspec CLI.              |
+Each Ruby connector suite is driven by a JUnit test in the matching Java
+package: `src/test/java/.../demo/<name>/<Name>ConnectorRspecTest.java`
+calls `ConnectorRspecRunner.runAndAssertPasses("<name>",
+"workato-agent-extension-demo")`, which forks `bundle exec rspec` in
+`src/test/ruby/<name>/` and streams stdout/stderr through to the Java test
+runner's console. There is no per-connector Gradle Exec task — the JUnit
+test *is* the Gradle hook.
+
+| Command                                                                            | What runs                                                                                                                       |
+|------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------|
+| `./gradlew test`                                                                   | Java JUnit (every module); the four `*ConnectorRspecTest` classes on the demo side fork `bundle exec rspec` for each connector. |
+| `./gradlew :workato-agent-extension-demo:test --tests '*<Name>ConnectorRspecTest'` | One Ruby suite — e.g. `*ConfigConnectorRspecTest`, `*NtlmConnectorRspecTest`.                                                   |
+| `cd src/test/ruby/<name> && bundle exec rspec [spec_path[:line]] [-e …]`           | Fastest local iteration — skips Gradle, full rspec CLI (needed for narrowing to a single example from the terminal).            |
 
 Prerequisites: Ruby 3.4+ and `bundler`. The repo does NOT ship a
 `.tool-versions` / `.ruby-version` file — the minimum version is enforced
 by the Gemfile's `ruby '~> 3.4.0'` directive (Bundler fails fast if the
 active Ruby is incompatible). Pick whichever version manager you prefer
-(asdf, rbenv, chruby, system Ruby). The Gradle tasks locate `bundle` via
-`$BUNDLE_BIN` → `~/.asdf/shims/bundle` → `bundle` on PATH, in that order.
-On CI runners that provision Ruby differently (e.g., `ruby/setup-ruby`),
-set `BUNDLE_BIN` if the default lookup picks the wrong interpreter.
+(asdf, rbenv, chruby, system Ruby). Both the Gradle `rubyBundleInstall`
+task and `ConnectorRspecRunner` locate `bundle` via `$BUNDLE_BIN` →
+`~/.asdf/shims/bundle` → `bundle` on PATH, in that order. On CI runners
+that provision Ruby differently (e.g., `ruby/setup-ruby`), set
+`BUNDLE_BIN` if the default lookup picks the wrong interpreter.
 
 ### Running a spec from IntelliJ IDEA
 
@@ -465,19 +474,13 @@ otherwise VCR will look for cassettes relative to the wrong CWD. Afterwards
 the gutter triangles on `describe` / `it` run that example through
 `bundle exec rspec` with the correct working dir.
 
-**Without the Ruby plugin (IDEA Community).** Use the shared `-Pspec`
-forwarding we wired into Gradle via a Gradle run configuration. The IDE
-delegates to our existing `:<name>Rspec` task, which already knows the right
-`workingDir`, bundle, and env:
-
-1. **Run → Edit Configurations → + → Gradle.**
-2. **Tasks:** `:<name>Rspec` — one of `:securityRspec`, `:ntlmRspec`, `:timerRspec`.
-3. **Arguments** — pick one:
-    - *whole file:* `-Pspec=spec/connector_spec.rb`
-    - *single example by `:line`:* `-Pspec=spec/connector_spec.rb:12`
-    - *single example by description:* `-Pspec='posts the payload'`
-    - *whole suite:* leave empty.
-4. Save the config (one per spec file / view you want quick access to).
+**Without the Ruby plugin (IDEA Community).** Run the matching JUnit
+test — e.g. right-click `ConfigConnectorRspecTest` → **Run**. The IDE
+executes it like any other JUnit test; the runner forks `bundle exec
+rspec` under the hood and the Ruby output lands in the standard test
+console. To narrow to a single example from IDEA Community without the
+Ruby plugin, drop out to the terminal: `cd src/test/ruby/<name>/ &&
+bundle exec rspec -e '…'`.
 
 Convention: each `connector_spec.rb` has a header comment with the exact
 commands for both runners — copy-paste into the IDE run config.

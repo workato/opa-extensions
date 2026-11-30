@@ -846,6 +846,58 @@ without parsing the launcher CLI by hand or diffing against production
   CWD will fail — treat that as a bug in the agent to be fixed there, not a
   limitation to patch around here.
 
+## `ConnectorRspecRunner` — fork `bundle exec rspec` from a JUnit test
+
+The whole Ruby test suite for each Workato custom connector runs as a
+regular JUnit test via this class. One `<Name>ConnectorRspecTest` per
+connector calls `ConnectorRspecRunner.runAndAssertPasses(...)`, which
+forks `bundle exec rspec` in `src/test/ruby/<name>/`, inherits
+stdout/stderr, and asserts exit code 0. There are no per-connector Gradle
+Exec tasks — the Java test is the single point of entry for both CI
+(`./gradlew <module>:test`) and the IDE's JUnit runner.
+
+### Public API
+
+```java
+public final class ConnectorRspecRunner {
+    // Default 10-minute timeout.
+    public static void runAndAssertPasses(String connectorSubdir, String moduleMarker);
+
+    public static void runAndAssertPasses(String connectorSubdir, String moduleMarker,
+                                          Duration timeout);
+
+    // No assert — returns exit code. For custom reporting / stats aggregation.
+    public static int run(String connectorSubdir, String moduleMarker, Duration timeout);
+}
+```
+
+### Invariants
+
+- **`bundle` resolution mirrors the `rubyBundleInstall` task.** `$BUNDLE_BIN` →
+  asdf shim (only if `~/.asdf/installs/ruby/3.4.x/` has a match) → plain
+  `bundle` on PATH. The consuming module's `build.gradle` must still define
+  an `rubyBundleInstall` Exec task that uses the same resolution — the runner
+  forks `bundle exec rspec`, but gem installation still has to happen before
+  the first fork, and `rubyBundleInstall` is the task that does it. Wire it via
+  `test.dependsOn rubyBundleInstall`. If the two diverge (shim path renames, a
+  new fallback step, …), update both in the same change.
+- **`moduleMarker` is an IDE-CWD hint only.** The walk-up from CWD first tries
+  `<ancestor>/src/test/ruby/<connector>/`, then
+  `<ancestor>/<moduleMarker>/src/test/ruby/<connector>/`. The second branch
+  exists so that `IntelliJ Run → working directory = workspace root` also
+  resolves correctly even for a sub-module's test. Tests that pin their
+  run-config's CWD to the module root don't need the marker (pass `null`),
+  but passing the actual dir name costs nothing and makes the test portable
+  across IDE configurations.
+- **No per-example filter in Gradle.** The runner forks a whole-suite
+  invocation (`bundle exec rspec` with no args) and has no equivalent of the
+  deleted `-Pspec=…` plumbing. Developers who need to narrow to one example
+  drop into `src/test/ruby/<name>/` and run rspec by hand (`bundle exec rspec -e '…'`
+  or `… spec/connector_spec.rb:12`). Adding a filter to the runner would
+  require either a system property or a method overload — do not add it
+  pre-emptively, that path collects feature requests without the terminal
+  escape hatch being insufficient first.
+
 ## Layout
 
 ```
@@ -857,6 +909,7 @@ modules/extension-test/
         com/workato/agent/extension/test/
             AgentExtensionHarness.java                       (public API — in-memory MockMvc harness)
             DeployedAgentLauncher.java                       (public API — in-process real-agent launcher)
+            ConnectorRspecRunner.java                        (public API — forks `bundle exec rspec` from a JUnit test)
             FakeAgentWebhookV1.java                       (public API — scripted fake for the webhook API)
             FakeAgentExtension.java                       (impl of AgentExtensionV1 for the harness)
             EndpointPropertySource.java                      (impl of @Value lookup — profile source only; connection factory kept for future custom wiring)
