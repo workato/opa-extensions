@@ -713,6 +713,23 @@ the loose file is present → `Launcher.start` passes that to
 the jar-bundled one. This is what lets a self-consistent dist run against a
 different gateway environment without rebuilding its jars.
 
+#### 5b. Operational-default flags — `--log-cloud-off` + `--otel-tracing=false`
+
+`injectOperationalDefaults` unconditionally appends these two flags unless
+the user already passed them via `argument(...)`. They turn off the agent's
+cloud log uplink and OTel trace export respectively — test runs would
+otherwise push noise into production observability backends and burn log
+quota. The user-override check uses `containsOption`, which recognises both
+space and `=` forms, so an explicit `--otel-tracing=true` sticks.
+
+For the hand-launched (non-test) analogue see the demo README →
+"Quieting dev-run telemetry" — same two flags, same rationale. A
+config-only equivalent (`logging.cloud: false` + `otel.sdk.disabled: true`
+at the root of `config.yml`) is documented in the same section; the
+launcher does not emit those blocks because our YAML merge only touches
+`extensions:`, so if a customer prefers the config path over CLI flags
+they are expected to provide them via `.baseConfig(Path)`.
+
 #### 6. Loose trust-store override — `--cert /abs/f1|/abs/f2`
 
 `injectExternalTrustCerts` reads `gateway.ca.file` from the loose

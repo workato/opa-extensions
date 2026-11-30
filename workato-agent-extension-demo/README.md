@@ -650,6 +650,50 @@ boots an agent in-process from a test. See
 → "Dist layouts and run modes" for the in-process variant and the layouts
 that trigger each behaviour.
 
+###### Quieting dev-run telemetry
+
+A deployed agent normally ships process logs to Workato's cloud log
+aggregator and publishes OpenTelemetry spans to the production collector.
+Neither is wanted while you develop or reproduce an issue against your own
+install — your test traffic pollutes production observability and, for the
+log stream, also costs quota. Two `bin/run.sh` flags turn both off:
+
+```sh
+<AGENT_HOME>/bin/run.sh \
+    --log-cloud-off \
+    --otel-tracing=false
+```
+
+- **`--log-cloud-off`** — logs stay in the local file / stdout appenders;
+  no uplink to the cloud log stream.
+- **`--otel-tracing=false`** — the OTel exporter is suppressed; nothing is
+  published to the tracing backend. Both forms work: a bare
+  `--otel-tracing=false` (equals) and the space form
+  `--otel-tracing false` are equivalent on current `run.sh`.
+
+Equivalent via `conf/config.yml` (useful when you cannot or do not want to
+touch the launch command — e.g., a systemd unit, a Dockerfile `CMD`, or a
+local install you re-use across several debugging sessions):
+
+```yaml
+logging:
+  cloud: false
+
+otel:
+  sdk:
+    disabled: true
+```
+
+Either path has the same effect; both blocks sit at the root of
+`config.yml` (not under `extensions:`). The CLI flags remain the right
+choice when you want a one-off override for a single run without editing
+the dist on disk.
+
+`DeployedAgentLauncher` auto-injects both for every in-process test run for
+the same reasons; pass them explicitly via `argument("--otel-tracing=true")`
+if you need to turn either back on (e.g., validating that your extension
+actually emits spans).
+
 Quick sanity check — the agent should answer the mounted route:
 
 ```sh
