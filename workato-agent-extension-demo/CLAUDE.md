@@ -7,7 +7,7 @@ sample extensions is in `README.md` next to this file.
 
 ## What this module is
 
-Three sample extensions (`security`, `ntlm`, `timer`) plus the Workato
+Four sample extensions (`security`, `ntlm`, `timer`, `config`) plus the Workato
 custom connectors that talk to them. Exists for two reasons:
 
 1. **End-to-end exerciser.** Every pattern the API and the harness expose
@@ -109,6 +109,7 @@ Current connectors (deliverable → test project):
 - `src/main/ruby/security/connector.rb` → `src/test/ruby/security/` → calls `SecurityExtension`
 - `src/main/ruby/ntlm/connector.rb`     → `src/test/ruby/ntlm/`     → calls `NtlmExtension`
 - `src/main/ruby/timer/connector.rb`    → `src/test/ruby/timer/`    → calls `TimerExtension`
+- `src/main/ruby/config/connector.rb`   → `src/test/ruby/config/`   → calls `ConfigExtension`
 
 ### When adding or editing a connector
 
@@ -131,7 +132,7 @@ Current connectors (deliverable → test project):
 - When you add an action that calls a new URL, add a new cassette YAML under
   `src/test/resources/tape_library/<name>/` (minimal format: see the existing files).
 - **One Gradle task per spec file.** Today we have `:securityRspec`, `:ntlmRspec`,
-  `:timerRspec`. Any new `*_spec.rb` must get its own `:<name>Rspec` task in
+  `:timerRspec`, `:configRspec`. Any new `*_spec.rb` must get its own `:<name>Rspec` task in
   `build.gradle` (model it on the existing three — same `rubyBundleInstall`
   dependency, `workingDir` set to the per-connector dir, `commandLine
   rspecCommand(project.findProperty('spec'))`). This keeps every spec
@@ -154,7 +155,8 @@ Current connectors (deliverable → test project):
 - **`./gradlew :workato-agent-extension-demo:check`** — same as above plus any
   other verification tasks.
 - **`./gradlew :workato-agent-extension-demo:testRubyConnectors`** — all three Ruby suites, no Java.
-- **`./gradlew :workato-agent-extension-demo:securityRspec`** / `:ntlmRspec` / `:timerRspec` — one Ruby suite.
+- **`./gradlew :workato-agent-extension-demo:securityRspec`** / `:ntlmRspec` / `:timerRspec` / `:configRspec` — one Ruby
+  suite.
 
 ### Writing Java tests
 

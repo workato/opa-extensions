@@ -68,6 +68,12 @@ class SecurityExtensionDeployedTest {
             assertNotNull(line, "awaitGatewayConnected returned null");
             assertTrue(line.contains("Connected to gateway"),
                     "unexpected gateway marker line: " + line);
+
+            // Keep the agent alive indefinitely so a developer can trigger real recipes against
+            // it (Step 6 of the workflow in README.md). Stop the test runner in the IDE to
+            // interrupt; try-with-resources then shuts the agent down cleanly.
+            System.out.println("Agent connected to gateway — keeping alive. Stop the test runner to shut down.");
+            Thread.currentThread().join();
         }
     }
 }

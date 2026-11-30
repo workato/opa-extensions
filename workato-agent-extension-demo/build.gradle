@@ -240,10 +240,19 @@ task timerRspec(type: Exec) {
     commandLine rspecCommand(project.findProperty('spec'))
 }
 
+task configRspec(type: Exec) {
+    group = 'verification'
+    description = rspecDescription('config')
+    dependsOn rubyBundleInstall
+    workingDir file('src/test/ruby/config')
+    environment rubyEnv()
+    commandLine rspecCommand(project.findProperty('spec'))
+}
+
 task testRubyConnectors {
     group = 'verification'
     description = 'Runs RSpec for every Ruby custom connector using VCR cassettes.'
-    dependsOn securityRspec, ntlmRspec, timerRspec
+    dependsOn securityRspec, ntlmRspec, timerRspec, configRspec
 }
 
 // Hook into both `test` and `check` so `./gradlew test` also runs the Ruby suite.
