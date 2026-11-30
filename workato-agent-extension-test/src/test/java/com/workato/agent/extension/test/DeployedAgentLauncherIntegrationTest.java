@@ -43,18 +43,22 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <p>Setup checklist, start to finish:
  * <ol>
- *     <li>Download the OPA 34 agent dist and extract it to {@link #DEPLOYED_WITH_CONF}. Run
- *         {@code ./bin/activate.sh ...} (or copy an existing {@code cert.key}/{@code cert.pem}
- *         pair into {@code conf/}). Then drop a loose
- *         {@code conf/workato.properties} + the {@code root_ca_*.pem} files it names next to
- *         the cert, so the launcher injects {@code --workato-properties} / {@code --cert}
- *         and overrides the jar-bundled defaults.</li>
- *     <li>Download the OPA <strong>33</strong> agent dist and extract it to
- *         {@link #DEPLOYED_WITHOUT_CONF}. Activate it (cert files only — leave {@code conf/}
- *         otherwise empty: <strong>no loose {@code workato.properties}</strong>). The jars'
- *         bundled {@code agent.default.gateway} and {@code gateway.ca.file} must point at the
- *         same gateway environment the cert was issued for, because without a loose
- *         {@code workato.properties} the launcher has nothing to override them with.</li>
+ *     <li>Download an OPA agent dist that ships {@code extension-api-*.jar} in {@code lib/}
+ *         (OPA 34 or newer; the exact version does not matter) and extract it to
+ *         {@link #DEPLOYED_WITH_CONF}. Activate it against your Workato workspace per
+ *         Workato's on-prem agent install instructions
+ *         (<a href="https://docs.workato.com/on-prem/agents.html">docs.workato.com/on-prem/agents</a>),
+ *         or copy an existing {@code cert.key}/{@code cert.pem} pair into {@code conf/}. Then
+ *         drop a loose {@code conf/workato.properties} + the {@code root_ca_*.pem} files it
+ *         names next to the cert, so the launcher injects {@code --workato-properties} /
+ *         {@code --cert} and overrides the jar-bundled defaults.</li>
+ *     <li>Download an older OPA agent dist that predates {@code extension-api-*.jar}
+ *         (OPA 33 or earlier) and extract it to {@link #DEPLOYED_WITHOUT_CONF}. Activate it
+ *         (cert files only — leave {@code conf/} otherwise empty: <strong>no loose
+ *         {@code workato.properties}</strong>). The jars' bundled {@code agent.default.gateway}
+ *         and {@code gateway.ca.file} must point at the same gateway environment the cert was
+ *         issued for, because without a loose {@code workato.properties} the launcher has
+ *         nothing to override them with.</li>
  *     <li>Un-comment the {@code @Disabled} annotation only when you want to skip the suite
  *         again; by default (as checked in) it runs.</li>
  * </ol>
@@ -76,16 +80,16 @@ import static org.assertj.core.api.Assertions.assertThat;
  *         root_ca_*.pem                       # PEM files listed in gateway.ca.file
  *         </pre>
  *     </li>
- *     <li>{@link #DEPLOYED_WITHOUT_CONF} — fully deployed OPA <strong>33</strong> agent,
- *         <strong>without</strong> any loose {@code workato.properties} / {@code root_ca_*.pem}
- *         overrides. The agent relies entirely on the jar-bundled defaults for
- *         {@code agent.default.gateway} / {@code gateway.ca.file} / {@code agent.version} / …,
+ *     <li>{@link #DEPLOYED_WITHOUT_CONF} — fully deployed pre-extension-api OPA agent
+ *         (OPA 33 or earlier), <strong>without</strong> any loose {@code workato.properties} /
+ *         {@code root_ca_*.pem} overrides. The agent relies entirely on the jar-bundled defaults
+ *         for {@code agent.default.gateway} / {@code gateway.ca.file} / {@code agent.version} / …,
  *         so the dist's own gateway environment <strong>must</strong> match the one the cert
  *         was issued for:
  *         <pre>
  * /Users/krocodl/Apps/OPA-33-test-without-conf/
  *     lib/
- *         agent-launcher-*.jar, agent-core-*.jar, …     (no extension-api-*.jar on OPA 33)
+ *         agent-launcher-*.jar, agent-core-*.jar, …     (no extension-api-*.jar in pre-OPA-34 releases)
  *     conf/
  *         cert.key, cert.pem                  # REQUIRED — activation output, no overrides sit next to them
  *         config.yml                          (optional)
@@ -93,14 +97,15 @@ import static org.assertj.core.api.Assertions.assertThat;
  *     </li>
  * </ul>
  *
- * <h2>Controller choice: OPA 33 vs OPA 34</h2>
+ * <h2>Controller choice: with-extension-api vs without</h2>
  * <p>
- * The {@link #DEPLOYED_WITH_CONF} layout targets OPA 34, which ships
- * {@code extension-api-*.jar} in {@code lib/} — the corresponding tests mount
+ * The {@link #DEPLOYED_WITH_CONF} layout points at a dist that ships
+ * {@code extension-api-*.jar} in {@code lib/} (OPA 34 or newer) — the corresponding tests mount
  * {@link EchoController} which {@code @Autowires} {@code AgentExtensionV1}. The
- * {@link #DEPLOYED_WITHOUT_CONF} layout targets OPA 33 where the V1 API jar is absent, so its
- * tests mount {@link PortableEchoController} instead (depends only on Spring, no agent-side
- * types) so the controller still class-loads inside the agent's isolated classloader.
+ * {@link #DEPLOYED_WITHOUT_CONF} layout points at a dist where the V1 API jar is absent (OPA 33
+ * or earlier), so its tests mount {@link PortableEchoController} instead (depends only on
+ * Spring, no agent-side types) so the controller still class-loads inside the agent's isolated
+ * classloader.
  *
  * <h2>Test matrix</h2>
  * <p>

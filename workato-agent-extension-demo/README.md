@@ -607,42 +607,100 @@ extensions:
 
 ##### 4. Start the agent in stand-alone mode
 
-Started without attaching to the Workato gateway, the agent exposes the
-extension HTTP endpoints on a local address you choose via the
-`--connector-listen` option. The exact flag name has not been verified
-against public Workato docs — if `run.sh --help` on your version shows a
-different spelling, use that.
+The agent is launched via `<AGENT_HOME>/bin/run.sh`. The typical manual-run
+invocation passes three flags that together redirect the dist at a chosen
+gateway environment and point it at the extension `config.yml`:
 
 ```sh
-# Example — adjust to your platform's run script and desired port
-<AGENT_HOME>/bin/run.sh --connector-listen=http://127.0.0.1:8080
+bin/run.sh \
+    --workato-properties conf/workato.properties \
+    --cert 'conf/root_ca_preview.pem|conf/root_ca-v20240530-10y-preview.pem' \
+    --conf ./conf/config.yml
 ```
 
-(On Linux/systemd service installs the start command is
-`sudo systemctl start workato-agent.service`; see
-[Run an on-prem agent](https://docs.workato.com/on-prem/agents/run.html) for
-the per-platform specifics.)
+- `--workato-properties` redirects the dist at an environment other than
+  the one its jars default to.
+- `--cert` overrides the jar-bundled trust-store with the loose PEMs that
+  belong to the redirected environment.
+- `--conf` names the `config.yml` the agent should merge extension profiles
+  from. Passing it explicitly is the convention even when the file is at
+  its default location (`conf/config.yml`), because it keeps the invocation
+  self-contained — a reader of the script does not have to remember which
+  flags default to which paths.
+
+A typical dev run also appends the two telemetry-silencing flags so test
+traffic does not reach the production log aggregator / OTel collector —
+see "Quieting dev-run telemetry" below for the rationale:
+
+```sh
+bin/run.sh \
+    --workato-properties conf/workato.properties \
+    --cert 'conf/root_ca_preview.pem|conf/root_ca-v20240530-10y-preview.pem' \
+    --conf ./conf/config.yml \
+    --log-cloud-off \
+    --otel-tracing=false
+```
+
+Any further flag families (local HTTP exposure, etc.) go on the same line
+alongside these. Platform-packaged installs have their own start command
+on top — on Linux/systemd installs it is `sudo systemctl start
+workato-agent.service`; see
+[Run an on-prem agent](https://docs.workato.com/on-prem/agents/run.html)
+for the per-platform specifics.
+
+The remainder of this section documents each launcher-flag family: gateway
+/ trust-store redirection, dev-run telemetry, local HTTP exposure. All of
+them can be added to the same `bin/run.sh` invocation, mix freely, and
+also apply to `DeployedAgentLauncher`-driven tests.
 
 ###### Pointing an arbitrary agent at an arbitrary workspace / root-CA bundle
 
-The two `bin/run.sh` flags below let any deployed agent dist talk to any
-Workato environment — useful for running one local install against preview,
-prod, or a custom datacenter without re-installing:
-
-```sh
-<AGENT_HOME>/bin/run.sh \
-    --workato-properties conf/workato.properties \
-    --cert 'conf/root_ca_preview.pem|conf/root_ca-v20240530-10y-preview.pem'
-```
+Two launcher flags let any deployed agent dist talk to any Workato
+environment — useful for running one local install against preview, prod,
+or a custom datacenter without re-installing:
 
 - **`--workato-properties <path>`** — points the agent at an alternative
-  `workato.properties` (gateway hosts, workspace id, activation keys, …).
+  `workato.properties` (gateway hosts, agent version, trust-CA names, …).
   Resolved relative to the agent's CWD; use an absolute path when starting
   from elsewhere.
 - **`--cert '<pem>|<pem>|…'`** — pipe-separated list of root-CA PEM files
   the agent should trust for the outbound mTLS tunnel. Quote the value so
   the shell does not interpret the `|`. Multiple PEMs let you transition
   from an expiring root to its replacement without downtime.
+
+Both files already exist inside **any agent dist that natively targets the
+environment you want** — Workato ships them at the root of the classpath
+inside `agent-launcher-*.jar` (that is what the agent reads by default).
+So you do not author them: download the dist for the target environment
+(preview, dev, prod, a custom datacenter), extract `workato.properties`
+and every PEM listed in its `gateway.ca.file` (pipe-separated) out of the
+source dist's `agent-launcher-*.jar`, and drop the extracted files
+side-by-side into `conf/` of the dist you actually want to run.
+
+The file has four load-bearing keys — the environment, its two gateway
+load-balancer hostnames, and the PEM resources that sign them:
+
+```properties
+# agent-launcher-<version>.jar!/workato.properties — sample from a preview build
+agent.version=34.1
+agent.default.gateway=sg3.preview.workato.com|sg4.preview.workato.com
+gateway.ca.file=root_ca_preview.pem|root_ca-v20240530-10y-preview.pem
+```
+
+The `agent.version` (shown here as `34.1`) reflects whichever OPA release
+the source dist shipped — any current version is fine; nothing in the
+extension API is version-specific below OPA 34, which first shipped
+`extension-api-*.jar` in `lib/`.
+
+Activation certs (`cert.key`, `cert.pem`) do **not** come from the source
+dist — they are workspace-bound and are produced when you activate
+`<AGENT_HOME>` against your Workato workspace per the official
+[install instructions](https://docs.workato.com/on-prem/agents.html)
+(platform-specific; e.g. the per-platform
+[`add-agent/*` pages](https://docs.workato.com/on-prem/groups/add-agent/linux-rpm.html)).
+Same as for any other install — nothing extension-specific. Only
+`workato.properties` + `root_ca_*.pem` are environment-bound and portable
+across dists.
 
 The same two flags are what `DeployedAgentLauncher` auto-injects when it
 boots an agent in-process from a test. See
@@ -656,20 +714,13 @@ A deployed agent normally ships process logs to Workato's cloud log
 aggregator and publishes OpenTelemetry spans to the production collector.
 Neither is wanted while you develop or reproduce an issue against your own
 install — your test traffic pollutes production observability and, for the
-log stream, also costs quota. Two `bin/run.sh` flags turn both off:
-
-```sh
-<AGENT_HOME>/bin/run.sh \
-    --log-cloud-off \
-    --otel-tracing=false
-```
+log stream, also costs quota. Two launcher flags turn both off:
 
 - **`--log-cloud-off`** — logs stay in the local file / stdout appenders;
   no uplink to the cloud log stream.
 - **`--otel-tracing=false`** — the OTel exporter is suppressed; nothing is
-  published to the tracing backend. Both forms work: a bare
-  `--otel-tracing=false` (equals) and the space form
-  `--otel-tracing false` are equivalent on current `run.sh`.
+  published to the tracing backend. Both forms are accepted: the equals
+  form `--otel-tracing=false` and the space form `--otel-tracing false`.
 
 Equivalent via `conf/config.yml` (useful when you cannot or do not want to
 touch the launch command — e.g., a systemd unit, a Dockerfile `CMD`, or a

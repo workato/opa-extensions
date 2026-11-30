@@ -745,9 +745,9 @@ overrides).
 #### 7. System.out tee + stdout log scanning
 
 `awaitGatewayConnected(Duration)` scans the captured stdout buffer for
-`"Connected to gateway"` — the INFO line production `run.sh` also prints when
-the mTLS WebSocket handshake succeeds. No programmatic signal exists on the
-agent side.
+`"Connected to gateway"` — the INFO line the agent emits once the mTLS
+WebSocket handshake with the Workato gateway succeeds. No programmatic
+signal exists on the agent side.
 
 The tee is installed BEFORE `Class.forName("com.workato.agent.Main")` runs
 the agent's logback init, so the ConsoleAppender logback constructs captures
@@ -873,8 +873,8 @@ modules/extension-test/
             DeployedAgentLauncherIntegrationTest.java        (end-to-end tests; @Disabled by default)
             testext/
                 {Controller}.java                            (one top-level controller per scenario)
-                PortableEchoController.java                  (OPA 33 — no AgentExtensionV1 dependency)
-                EchoController.java                          (OPA 34 — autowires AgentExtensionV1)
+                PortableEchoController.java                  (pre-OPA-34 — no AgentExtensionV1 dependency)
+                EchoController.java                          (OPA 34+ — autowires AgentExtensionV1)
                 Translator.java, TranslatorConfig.java       (shared collaborators)
     src/test/resources/extensions/
         {profile}.yml                                        (one YAML fixture per scenario)

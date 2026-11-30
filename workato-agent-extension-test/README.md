@@ -704,9 +704,10 @@ void workatoSeesTheAgentAsOnline() throws Exception {
 ```
 
 `awaitGatewayConnected` tees `System.out` at `start()` time and scans the
-captured buffer for the `"Connected to gateway"` INFO line that production
-`run.sh` also emits when activation is healthy. Times out if the handshake
-does not complete (bad cert, blocked egress, offline gateway).
+captured buffer for the `"Connected to gateway"` INFO line the agent emits
+once the mTLS handshake with the Workato gateway completes. Times out if
+the handshake does not complete (bad cert, blocked egress, offline
+gateway).
 
 ### Overriding `workato.properties` and the gateway trust-store
 
@@ -750,6 +751,56 @@ self-consistent dist at a different gateway environment** (preview, dev-env,
 `root_ca_*.pem` files into `conf/` is enough — TLS handshakes against the
 redirected gateway stop failing with `"unable to find valid certification
 path to requested target"`.
+
+#### Where do the loose `workato.properties` and `root_ca_*.pem` files come from?
+
+Both files are not something you have to author by hand. They already exist
+— just not in the dist you happen to be running:
+
+- **Inside any agent dist that natively targets the environment you want.**
+  Each OPA agent dist bundles its own `workato.properties` and
+  `root_ca_*.pem` set as **classpath resources at the root of its jars**
+  (that is the "jar-bundled default" referenced above). Download the dist
+  that corresponds to the target environment (preview, dev, prod, a custom
+  datacenter) once, extract the two kinds of files out of its jars, and
+  drop them into the `conf/` of the dist you actually want to run. The
+  extracted files travel with the host — no need to keep the second dist
+  around.
+- **From an already-configured `conf/` on a teammate's machine.** If
+  someone on the team has already set up a `conf/workato.properties` +
+  `conf/root_ca_*.pem` bundle targeting the same environment, copying that
+  directory is equivalent to extracting from a fresh dist and much
+  cheaper.
+
+Both files live at the **root of the classpath inside
+`agent-launcher-*.jar`** (not under a package, and not in the other agent
+jars). Extract `workato.properties` and every PEM listed in its
+`gateway.ca.file` (pipe-separated) from the source dist's launcher jar,
+and drop them side-by-side into the target dist's `conf/`.
+
+The file has four load-bearing keys — the environment, its two gateway
+load-balancer hostnames, and the PEM resources that sign them:
+
+```properties
+# agent-launcher-<version>.jar!/workato.properties — sample from a preview build
+agent.version=34.1
+agent.default.gateway=sg3.preview.workato.com|sg4.preview.workato.com
+gateway.ca.file=root_ca_preview.pem|root_ca-v20240530-10y-preview.pem
+```
+
+`agent.version` reflects whichever OPA release the source dist ships;
+`34.1` is just the version this sample happened to be taken from.
+
+The activation certs (`cert.key`, `cert.pem`) are orthogonal: they are
+produced by activating the target dist against your Workato workspace
+per Workato's on-prem agent
+[install instructions](https://docs.workato.com/on-prem/agents.html)
+(platform-specific — see the per-platform
+[`add-agent/*` pages](https://docs.workato.com/on-prem/groups/add-agent/linux-rpm.html)).
+Same procedure as for any other install — nothing extension-specific. The
+source dist's activation certs are **not** reused — they are
+workspace-bound. Only `workato.properties` + `root_ca_*.pem` are
+environment-bound and portable across dists.
 
 Expected layout for the loose-conf override:
 
