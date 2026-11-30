@@ -1,5 +1,6 @@
 package com.workato.agent.extension.demo.ntlm;
 
+import com.workato.agent.extension.demo.DeployedAgentDist;
 import com.workato.agent.extension.test.DeployedAgentLauncher;
 import com.workato.agent.extension.test.DeployedAgentLauncher.RunningAgent;
 import org.junit.jupiter.api.AfterEach;
@@ -10,8 +11,6 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -26,8 +25,6 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 @Disabled("Manual-only — needs deployed+activated agent at AGENT_DIST; run one method per JVM.")
 class NtlmExtensionDeployedTest {
-
-    private static final Path AGENT_DIST = Paths.get("/Users/krocodl/Apps/OPA-34-test");
 
     private LocalUpstreamServer upstream;
 
@@ -45,7 +42,7 @@ class NtlmExtensionDeployedTest {
 
     @Test
     void forwardsUpstreamBodyOverLocalHttp() throws Exception {
-        try (RunningAgent agent = DeployedAgentLauncher.create("ntlm", AGENT_DIST)
+        try (RunningAgent agent = DeployedAgentLauncher.create("ntlm", DeployedAgentDist.AGENT_DIST)
                 .controllerClass(NtlmExtension.class)
                 .property("connect-timeout-ms", "2000")
                 .property("read-timeout-ms", "5000")
@@ -69,7 +66,7 @@ class NtlmExtensionDeployedTest {
 
     @Test
     void connectsToWorkatoGateway() throws Exception {
-        try (RunningAgent agent = DeployedAgentLauncher.create("ntlm", AGENT_DIST)
+        try (RunningAgent agent = DeployedAgentLauncher.create("ntlm", DeployedAgentDist.AGENT_DIST)
                 .controllerClass(NtlmExtension.class)
                 .property("connect-timeout-ms", "2000")
                 .property("read-timeout-ms", "5000")

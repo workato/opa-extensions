@@ -1,6 +1,7 @@
 package com.workato.agent.extension.demo.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.workato.agent.extension.demo.DeployedAgentDist;
 import com.workato.agent.extension.test.DeployedAgentLauncher;
 import com.workato.agent.extension.test.DeployedAgentLauncher.RunningAgent;
 import org.junit.jupiter.api.Disabled;
@@ -9,8 +10,6 @@ import org.junit.jupiter.api.Test;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.Map;
@@ -28,7 +27,6 @@ import static org.junit.jupiter.api.Assertions.*;
 @Disabled("Manual-only — needs deployed+activated agent at AGENT_DIST; run one method per JVM.")
 class ConfigExtensionDeployedTest {
 
-    private static final Path AGENT_DIST = Paths.get("/Users/krocodl/Apps/OPA-DynEnv-69141");
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private static String connectionHeader(Map<String, Object> props) throws Exception {
@@ -38,7 +36,7 @@ class ConfigExtensionDeployedTest {
 
     @Test
     void returnsBothValuesOverLocalHttp() throws Exception {
-        try (RunningAgent agent = DeployedAgentLauncher.create("config", AGENT_DIST)
+        try (RunningAgent agent = DeployedAgentLauncher.create("config", DeployedAgentDist.AGENT_DIST)
                 .controllerClass(ConfigExtension.class)
                 .property("greeting", "Hello")
                 .openLocalAccess()
@@ -69,7 +67,7 @@ class ConfigExtensionDeployedTest {
 
     @Test
     void connectsToWorkatoGateway() throws Exception {
-        try (RunningAgent agent = DeployedAgentLauncher.create("config", AGENT_DIST)
+        try (RunningAgent agent = DeployedAgentLauncher.create("config", DeployedAgentDist.AGENT_DIST)
                 .controllerClass(ConfigExtension.class)
                 .property("greeting", "Hello")
                 // No .openLocalAccess(...) → full gateway mode.

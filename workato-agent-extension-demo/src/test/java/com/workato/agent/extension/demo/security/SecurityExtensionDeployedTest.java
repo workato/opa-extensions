@@ -1,5 +1,6 @@
 package com.workato.agent.extension.demo.security;
 
+import com.workato.agent.extension.demo.DeployedAgentDist;
 import com.workato.agent.extension.test.DeployedAgentLauncher;
 import com.workato.agent.extension.test.DeployedAgentLauncher.RunningAgent;
 import org.apache.commons.codec.binary.Hex;
@@ -8,8 +9,6 @@ import org.junit.jupiter.api.Test;
 
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.Map;
@@ -27,7 +26,6 @@ import static org.junit.jupiter.api.Assertions.*;
 @Disabled("Manual-only — needs deployed+activated agent at AGENT_DIST; run one method per JVM.")
 class SecurityExtensionDeployedTest {
 
-    private static final Path AGENT_DIST = Paths.get("/Users/krocodl/Apps/OPA-Preview-US-34");
     private static final String SECRET = "integration-secret";
     private static final String PAYLOAD = "hello";
 
@@ -39,7 +37,7 @@ class SecurityExtensionDeployedTest {
 
     @Test
     void computesDigestOverLocalHttp() throws Exception {
-        try (RunningAgent agent = DeployedAgentLauncher.create("security", AGENT_DIST)
+        try (RunningAgent agent = DeployedAgentLauncher.create("security", DeployedAgentDist.AGENT_DIST)
                 .controllerClass(SecurityExtension.class)
                 .property("signing-secret", SECRET)
                 .openLocalAccess()
@@ -58,7 +56,7 @@ class SecurityExtensionDeployedTest {
 
     @Test
     void connectsToWorkatoGateway() throws Exception {
-        try (RunningAgent agent = DeployedAgentLauncher.create("security", AGENT_DIST)
+        try (RunningAgent agent = DeployedAgentLauncher.create("security", DeployedAgentDist.AGENT_DIST)
                 .controllerClass(SecurityExtension.class)
                 .property("signing-secret", SECRET)
                 // No .openLocalAccess(...) → full gateway mode.

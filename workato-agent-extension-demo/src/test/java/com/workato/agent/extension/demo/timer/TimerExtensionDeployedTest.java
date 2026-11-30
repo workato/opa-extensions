@@ -2,20 +2,18 @@ package com.workato.agent.extension.demo.timer;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
+import com.workato.agent.extension.demo.DeployedAgentDist;
 import com.workato.agent.extension.demo.timer.TimerExtension.FireNowRequest;
 import com.workato.agent.extension.demo.timer.TimerExtension.FireNowResponse;
 import com.workato.agent.extension.demo.timer.TimerExtension.SubscribeRequest;
 import com.workato.agent.extension.demo.timer.TimerExtension.SubscribeResponse;
 import com.workato.agent.extension.test.DeployedAgentLauncher;
 import com.workato.agent.extension.test.DeployedAgentLauncher.RunningAgent;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 import java.net.InetSocketAddress;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -29,10 +27,9 @@ import static org.junit.jupiter.api.Assertions.*;
  * in the agent, so only one @Test method may run per JVM invocation.
  * Run one method at a time from the IDE.
  */
-@Disabled("Manual-only — needs deployed+activated agent at AGENT_DIST; run one method per JVM.")
+//@Disabled("Manual-only — needs deployed+activated agent at AGENT_DIST; run one method per JVM.")
 class TimerExtensionDeployedTest {
 
-    private static final Path AGENT_DIST = Paths.get("/Users/krocodl/Apps/OPA-Preview-US-34");
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     @Test
@@ -50,7 +47,7 @@ class TimerExtensionDeployedTest {
         sink.start();
         String sinkUrl = "http://127.0.0.1:" + sink.getAddress().getPort() + "/";
 
-        try (RunningAgent agent = DeployedAgentLauncher.create("timer", AGENT_DIST)
+        try (RunningAgent agent = DeployedAgentLauncher.create("timer", DeployedAgentDist.AGENT_DIST)
                 .controllerClass(TimerExtension.class)
                 // 60s period keeps the scheduler from ticking during this test; we drive
                 // delivery through fire_now instead to make the assertion deterministic.
@@ -84,7 +81,7 @@ class TimerExtensionDeployedTest {
 
     @Test
     void connectsToWorkatoGateway() throws Exception {
-        try (RunningAgent agent = DeployedAgentLauncher.create("timer", AGENT_DIST)
+        try (RunningAgent agent = DeployedAgentLauncher.create("timer", DeployedAgentDist.AGENT_DIST)
                 .controllerClass(TimerExtension.class)
                 .property("min-period-seconds", "10")
                 // No .openLocalAccess(...) → full gateway mode.
