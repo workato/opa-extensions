@@ -15,7 +15,7 @@ like a normal Workato connector action from the recipe editor.
 |-------------------------------------------------------------------------------|-------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **[`workato-agent-extension-api/`](workato-agent-extension-api/README.md)**   | Customers writing an extension.                                   | The public API your `@RestController` compiles against (`AgentExtensionV1`, `AgentExtensionContextV1`, `AgentWebhookV1`). The agent provides the implementation at runtime.                            |
 | **[`workato-agent-extension-test/`](workato-agent-extension-test/README.md)** | Customers testing an extension.                                   | Two complementary harnesses: `AgentExtensionHarness` (fast in-memory `MockMvc` runtime, no agent needed) and `DeployedAgentLauncher` (runs the real agent in-process against a deployed dist on disk). |
-| **[`workato-agent-extension-demo/`](workato-agent-extension-demo/README.md)** | Anyone looking for a worked example — or evolving the API itself. | Three reference extensions (`security`, `ntlm`, `timer`) plus their Workato custom connectors (Ruby), JUnit tests, and VCR cassettes. Exercises every pattern the API and the harness expose.          |
+| **[`workato-agent-extension-demo/`](workato-agent-extension-demo/README.md)** | Anyone looking for a worked example — or evolving the API itself. | Four reference extensions (`security`, `ntlm`, `timer`, `config`) plus their Workato custom connectors (Ruby), JUnit tests, and VCR cassettes. Exercises every pattern the API and the harness expose. |
 
 All three modules publish to GitHub Packages
 (`https://maven.pkg.github.com/workato/opa-extensions`) with three
@@ -44,12 +44,36 @@ login and token as the repo credentials.
 3. Write a JUnit test using `AgentExtensionHarness` — it wires your
    controller into a hermetic `MockMvc` context, no agent needed. See
    [`workato-agent-extension-test/README.md`](workato-agent-extension-test/README.md).
-4. Package as a fat jar, drop it into `<agent>/ext/`, add an entry under
+4. For live debugging against the real agent, add a
+   `<Name>ExtensionDeployedTest` driven by `DeployedAgentLauncher`. The
+   launcher starts the agent in-process, so IDE breakpoints fire inside
+   both your controller and the agent itself (routing, mTLS, classloader
+   isolation, gateway tunnel). Manual-only.
+5. Write the Workato-facing side as a custom connector at
+   `src/main/ruby/<name>/connector.rb` — recipes talk to the connector,
+   the connector talks to your `@RestController` on the agent.
+6. Spec the connector with the Workato SDK + RSpec + VCR under
+   `src/test/ruby/<name>/`; cassettes live under
+   `src/test/resources/tape_library/<name>/` and `record: :none` keeps
+   tests off the network.
+7. Hook the Ruby suite into Gradle via a one-line JUnit bridge — a
+   `<Name>ConnectorRspecTest` whose `@Test` calls
+   `ConnectorRspecRunner.runAndAssertPasses()`. `./gradlew :<module>:test`
+   then runs the Ruby suite as part of the regular Java test report.
+8. Package as a fat jar, drop it into `<agent>/ext/`, add an entry under
    `extensions:` in the agent's `config.yml`.
 
-Three worked examples sit in
+Steps 3 – 7 are worked end-to-end — Java extension, `AgentExtensionHarness`,
+Ruby connector, RSpec/VCR cassettes, `DeployedAgentLauncher`, full
+Workato → OPA debugging chain — in
+[`workato-agent-extension-demo/README.md`](workato-agent-extension-demo/README.md)
+§ "Development workflow" and § "Ruby custom-connector tests".
+
+Worked examples sit in
 [`workato-agent-extension-demo/`](workato-agent-extension-demo/README.md),
-each with its own README explaining which API features it demonstrates.
+each with its own README explaining which API features it demonstrates
+and shipping both the Java extension and the matching Ruby connector +
+RSpec suite.
 
 ## Building
 
@@ -86,13 +110,13 @@ The base version lives in [`gradle.properties`](gradle.properties)
 (`version=0.1.0`); the `version.suffix` property flips the build between
 release and SNAPSHOT:
 
-| How you invoke Gradle                                   | Effective version                                                                                      | Where it lands                                             |
-|---------------------------------------------------------|--------------------------------------------------------------------------------------------------------|------------------------------------------------------------|
-| `./gradlew publish` (no suffix flag)                    | auto-detect from git: `0.1.0-${branch}-SNAPSHOT`, or `0.1.0-SNAPSHOT` on master / main / detached HEAD | GitHub Packages (SNAPSHOT semantics from the version)       |
-| `./gradlew publish -Pversion.suffix=SNAPSHOT`           | `0.1.0-SNAPSHOT`                                                                                       | GitHub Packages                                             |
-| `./gradlew publish -Pversion.suffix=feature-x-SNAPSHOT` | `0.1.0-feature-x-SNAPSHOT`                                                                             | GitHub Packages                                             |
-| `./gradlew publish -Pversion.suffix=`                   | `0.1.0` (explicit release)                                                                             | GitHub Packages                                             |
-| `./gradlew publishToMavenLocal`                         | same resolution rules                                                                                  | `~/.m2/repository/com/workato/agent/`                       |
+| How you invoke Gradle                                   | Effective version                                                                                      | Where it lands                                               |
+|---------------------------------------------------------|--------------------------------------------------------------------------------------------------------|--------------------------------------------------------------|
+| `./gradlew publish` (no suffix flag)                    | auto-detect from git: `0.1.0-${branch}-SNAPSHOT`, or `0.1.0-SNAPSHOT` on master / main / detached HEAD | GitHub Packages (SNAPSHOT semantics from the version)        |
+| `./gradlew publish -Pversion.suffix=SNAPSHOT`           | `0.1.0-SNAPSHOT`                                                                                       | GitHub Packages                                              |
+| `./gradlew publish -Pversion.suffix=feature-x-SNAPSHOT` | `0.1.0-feature-x-SNAPSHOT`                                                                             | GitHub Packages                                              |
+| `./gradlew publish -Pversion.suffix=`                   | `0.1.0` (explicit release)                                                                             | GitHub Packages                                              |
+| `./gradlew publishToMavenLocal`                         | same resolution rules                                                                                  | `~/.m2/repository/com/workato/agent/`                        |
 | `./gradlew publish githubRelease -Pversion.suffix=`     | `0.1.0` + GitHub Release `v0.1.0` with every module's `*.jar` attached                                 | GitHub Packages + github.com/workato/opa-extensions/releases |
 
 Branch name on `release-0.1.0` → the auto-detected SNAPSHOT version becomes
@@ -132,9 +156,9 @@ instructions.
     ├── README.md                      # ← customer-facing six-step walkthrough
     ├── CLAUDE.md                      # ← demo-specific conventions (dep scoping, Ruby, DeployedTest)
     └── src/
-        ├── main/java/com/workato/agent/extension/demo/{security,ntlm,timer}/
-        ├── main/ruby/{security,ntlm,timer}/connector.rb
-        ├── test/java/com/workato/agent/extension/demo/{security,ntlm,timer}/
+        ├── main/java/com/workato/agent/extension/demo/{security,ntlm,timer,config}/
+        ├── main/ruby/{security,ntlm,timer,config}/connector.rb
+        ├── test/java/com/workato/agent/extension/demo/{security,ntlm,timer,config}/
         ├── test/resources/extensions/*.yml          # YAML fixtures for AgentExtensionHarness
         ├── test/resources/tape_library/*/           # VCR cassettes for Ruby RSpec
         └── test/ruby/                               # Shared Gemfile + per-connector specs
