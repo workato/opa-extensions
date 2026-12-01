@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpMethod;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.exc.MismatchedInputException;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.dataformat.yaml.YAMLMapper;
 
@@ -240,6 +241,11 @@ public final class DeployedAgentLauncher {
                 throw new IllegalStateException("Base config " + path + " is not a YAML mapping at the root");
             }
             return new LinkedHashMap<>((Map<String, Object>) map);
+        } catch (MismatchedInputException e) {
+            // A config.yml containing only comments / whitespace has no root content for Jackson
+            // to map to a Map. The agent itself treats this as "no overrides"; the launcher must
+            // do the same so the merged config is just the profiles the test contributes.
+            return new LinkedHashMap<>();
         } catch (JacksonException e) {
             throw new IllegalStateException("Failed to read base config " + path, e);
         }
