@@ -2,8 +2,57 @@
 
 > If you are reading this to **test an extension** for Workato On-Premise Agent
 > (the agent), you are in the right place. For the production API your extension
-> compiles against, see `extension-api/README.md`. For the agent maintainers, see
-> `CLAUDE.md` in this directory.
+> compiles against, see
+> [`../workato-agent-extension-api/README.md`](../workato-agent-extension-api/README.md).
+> For the agent maintainers, see `CLAUDE.md` in this directory.
+
+## Contents
+
+- [What is it?](#what-is-it) — three tools: `AgentExtensionHarness` (fast mock), `DeployedAgentLauncher` (real agent in-process), `ConnectorRspecRunner` (Ruby suites from JUnit)
+
+**`AgentExtensionHarness` — mock harness for day-to-day testing**
+
+- [Quick start](#quick-start) — add dependency, YAML fixture, write first test
+    - [Method references instead of route strings](#method-references-instead-of-route-strings)
+    - [Controllers that depend on other beans](#controllers-that-depend-on-other-beans)
+    - [Reusing an existing Spring context — `.parentContext(...)`](#reusing-an-existing-spring-context--parentcontext)
+    - [Non-JUnit test frameworks](#non-junit-test-frameworks)
+- [URL layout](#url-layout) — `/ext/{profile}` prefix, `urlFor(path)`
+- [Configuration access](#configuration-access)
+    - [Via `@Value("${key}")`](#via-valuekey) — field vs. handler-param matrix, collision rule, idioms
+    - [Via `AgentExtensionV1`](#via-agentextensionv1) — context + profile + connection views
+    - [Setting up connection properties](#setting-up-connection-properties)
+- [Testing webhook calls — `FakeAgentWebhookV1`](#testing-webhook-calls--fakeagentwebhookv1) — stubs, capture log, retry fidelity
+    - [Stubbing responses](#stubbing-responses)
+    - [Observing captured calls](#observing-captured-calls)
+    - [Retry fidelity](#retry-fidelity)
+    - [Response deserialization](#response-deserialization)
+- [What the harness exposes](#what-the-harness-exposes) — full accessor table
+
+**`DeployedAgentLauncher` — real agent in-process (manual-only)**
+
+- [Running against the real agent — `DeployedAgentLauncher`](#running-against-the-real-agent--deployedagentlauncher)
+    - [Prerequisites](#prerequisites)
+    - [Two mutually exclusive run modes](#two-mutually-exclusive-run-modes)
+    - [Which dist layout do I need?](#which-dist-layout-do-i-need)
+    - [Example — direct local HTTP access](#example--direct-local-http-access-in-process-smoke-test)
+    - [Example — full gateway mode](#example--full-gateway-mode-workato-visibility)
+    - [Overriding `workato.properties` and the gateway trust-store](#overriding-workatoproperties-and-the-gateway-trust-store)
+    - [Loading an extension profile from YAML](#loading-an-extension-profile-from-yaml)
+    - [Tweaking foreign profiles](#tweaking-foreign-profiles-that-live-in-the-base-configyml)
+    - [Bare boot](#bare-boot--launch-the-dists-configyml-verbatim)
+    - [Keeping the dist path out of version control](#keeping-the-dist-path-out-of-version-control)
+    - [Full configuration surface](#full-configuration-surface) — builder + `RunningAgent` accessors + static helpers
+    - [Isolation between tests](#isolation-between-tests) — one method per JVM
+    - [Debugging](#debugging)
+
+**`ConnectorRspecRunner` — Ruby RSpec suites from a JUnit test**
+
+- [Running a Workato connector's RSpec suite — `ConnectorRspecRunner`](#running-a-workato-connectors-rspec-suite--connectorrspecrunner)
+
+**Reference**
+
+- [Troubleshooting](#troubleshooting)
 
 ## What is it?
 
@@ -80,8 +129,8 @@ The harness pulls everything under `extensions.my-profile.*` into the
 extension's property view — identical to how the agent parses `config.yml` at
 startup. The `controller:` key (or the alias `controllerClass:`) is also
 honoured — if you do not call `.controller(...)` explicitly, the harness loads
-the class named in YAML and registers it, matching production's
-`ExtensionConfigParser` behaviour. Call `.controller(X.class)` only when you
+the class named in YAML and registers it, matching the agent's own
+config-parsing behaviour. Call `.controller(X.class)` only when you
 want to override the YAML (e.g., a test-only subclass) or when the controller
 needs a non-default constructor — see "Controllers that depend on other beans"
 below.
@@ -407,6 +456,13 @@ If your extension calls `agent.webhook().send(...)` or `.wakeup(...)`, the harne
 `FakeAgentWebhookV1` that captures every attempt and lets you stub responses. Access it with
 `harness.webhook()` — no cast needed.
 
+**Default-constructed, or pre-built.** By default the harness creates its own
+`FakeAgentWebhookV1` at `start()` time. If you need to pre-configure one
+yourself (shared across multiple harness instances, seeded with stubs before
+any test runs, driven from a non-JUnit framework hook), pass it into the
+builder via `.webhook(FakeAgentWebhookV1 webhook)` — the harness will adopt
+your instance instead of creating a new one.
+
 > **Nested-type imports.** The examples below use `CallKind` and `SentCall` (both nested on
 > `FakeAgentWebhookV1`) and `RetryPolicy` / `WebhookResponse` / `WebhookDeliveryException`
 > (nested on `AgentWebhookV1`). Import them as e.g.
@@ -518,6 +574,7 @@ mismatch. For generic types (`List<Foo>`, `Map<String, Bar>`), call `.body()` an
 | `mockMvc()`                             | Spring's `MockMvc` for issuing requests                                                                                                        |
 | `agentExtension()`                      | The `AgentExtensionV1` the controller sees — handy for direct assertions                                                                       |
 | `webhook()`                             | The `FakeAgentWebhookV1` the controller sees through `agent.webhook()` — stub responses, assert against the captured call log                  |
+| `connectionProperties()`                | Shortcut for `agentExtension().getContext().getConnectionProperties()` — the unmodifiable connection view (map + `contentHash()`)              |
 | `webApplicationContext()`               | The underlying `AnnotationConfigWebApplicationContext` for advanced wiring                                                                     |
 | `profileName()`                         | The configured profile name                                                                                                                    |
 | `urlFor(path)`                          | The full request path including the `/ext/{profile}` prefix                                                                                    |
@@ -551,7 +608,8 @@ Pick `DeployedAgentLauncher` when you need to:
 - See the extension answer **through the real Workato gateway tunnel** (full
   gateway mode).
 - Debug your extension in-process while the full agent is running (IDE
-  breakpoints fire inside both `agent-core` and your controller).
+  breakpoints fire anywhere in the chain — your controller, Spring
+  dispatcher, the agent's internals).
 - Reproduce a bug that only surfaces inside the real agent process (TLS
   edge cases, classloader interactions with `lib_ext/`, startup-order
   dependencies) that `AgentExtensionHarness` cannot reach.
@@ -977,8 +1035,9 @@ patterns, in order of preference:
 ### Debugging
 
 The agent runs in the test JVM, so starting the test from your IDE's debugger
-is enough — breakpoints inside `agent-core`, `agent-launcher`, and your own
-controller fire normally. The controller class is loaded by the agent's
+is enough — breakpoints fire anywhere in the chain: your controller, the
+Spring dispatcher, the agent's internal classes (all under
+`com.workato.agent.*`). The controller class is loaded by the agent's
 isolated `URLClassLoader`, so the `Class` instance that fires the breakpoint
 is distinct from the one your test code holds, but source-line breakpoints
 are unaffected.
