@@ -100,14 +100,12 @@ shaded into your fat jar:
 ### Versions from the BOM, never inline
 
 Declare GAV without versions — the BOM imported at the top of
-`dependencies { }` supplies them. See [`../CLAUDE.md`](../CLAUDE.md)
-§ Dependency version management for BOM authoring workflow.
-
-_TEMPLATE NOTE: this workspace keeps **Apache HttpClient 4.5.14** as an
-inline `compileOnly` pin because the BOM only covers HttpClient 5 and
-`NtlmExtension` still imports `org.apache.http.*`. Drop or adjust this
-bullet to match your own extension — delete it entirely if you do not
-use the Apache HTTP 4.x client._
+`dependencies { }` supplies them. One deliberate exception: **Apache
+HttpClient 4.5.14** keeps an inline `compileOnly` pin because the BOM
+only covers HttpClient 5 and `NtlmExtension` still imports
+`org.apache.http.*` (HttpClient 4). Drop the pin when `NtlmExtension`
+migrates. See [`../CLAUDE.md`](../CLAUDE.md) § Dependency version
+management for BOM authoring workflow.
 
 ## Extension implementation invariants — DO NOT violate
 
@@ -282,7 +280,8 @@ Conventions (copy verbatim from `ConfigExtensionDeployedTest` /
   `@DisabledIf(value = DeployedAgentDist.IS_RUNNING_ON_GITHUB_METHOD,
   disabledReason = DeployedAgentDist.DISABLED_ON_GITHUB_REASON)` at class
   level. Tests run locally against the dev's deployed agent, auto-skip on
-  GitHub CI.
+  GitHub CI. The gate method `DeployedAgentDist.isRunningOnGitHub()`
+  checks the `GITHUB_ACTIONS` env var.
 - **Shared constants:** `DeployedAgentDist.AGENT_DIST` (path to the
   deployed+activated dist) and `DeployedAgentDist.GATEWAY_CONNECT_TIMEOUT`.
   Do NOT inline `private static final Path AGENT_DIST = ...` per test —
