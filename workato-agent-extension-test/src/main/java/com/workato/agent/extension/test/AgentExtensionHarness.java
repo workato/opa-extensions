@@ -411,6 +411,14 @@ public final class AgentExtensionHarness
      * Build the Spring context and the {@link MockMvc} instance. Idempotent — subsequent calls
      * return the same instance. Called automatically if the harness is used via
      * {@code @RegisterExtension}.
+     *
+     * @throws IllegalStateException when no controller is available — neither
+     *                               {@link #controller(Class)} / {@link #controller(Object)} was
+     *                               called, nor does the loaded YAML's
+     *                               {@code extensions.{profileName}} section carry a
+     *                               {@code controller} / {@code controllerClass} key. Also
+     *                               thrown when the YAML names a class that cannot be loaded by
+     *                               the test classloader.
      */
     public AgentExtensionHarness start() {
         if (mockMvc != null) {

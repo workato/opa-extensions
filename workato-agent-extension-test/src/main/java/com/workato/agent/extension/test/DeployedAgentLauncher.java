@@ -717,6 +717,46 @@ public final class DeployedAgentLauncher {
         return this;
     }
 
+    /**
+     * Boots the real OPA agent in the current JVM against the deployed distribution at
+     * {@code path}, with the configured extension profile(s) merged into the dist's base
+     * {@code config.yml}. Returns an {@link RunningAgent} handle; the caller is responsible
+     * for closing it (typically via try-with-resources — {@code RunningAgent} is
+     * {@link AutoCloseable}).
+     *
+     * <p>Side effects on the current JVM — all reverted by {@link RunningAgent#stop()}:
+     * <ul>
+     *   <li>Mutates every system property passed via {@link #systemProperty(String, String)};
+     *       the previous values are snapshotted and restored on {@code stop()}.</li>
+     *   <li>Installs a {@code System.out} tee so {@link RunningAgent#awaitGatewayConnected(Duration)}
+     *       can scan the agent's stdout for the gateway-connected marker. Concurrent writes to
+     *       {@code System.out} from other code are tee'd too — harmless, but observable.</li>
+     *   <li>Loads the agent via an isolated {@link URLClassLoader} parented at
+     *       {@link ClassLoader#getPlatformClassLoader()} so Spring / Jackson / SLF4J from the
+     *       surrounding test classpath do not bleed into the agent's own copies.</li>
+     * </ul>
+     *
+     * <p><b>One {@code start()} per JVM.</b> The agent's {@code Launcher} keeps global static
+     * state (singleton {@code Application} context, Netty event loops, scheduled executors); a
+     * second {@code start()} in the same JVM fails or hangs. Run each
+     * {@code DeployedAgentLauncher}-driven test method in its own JVM — e.g. via
+     * {@code ./gradlew :<module>:test --tests "<className>.<methodName>"} or by setting
+     * {@code tasks.test { forkEvery = 1 }}.
+     *
+     * @return a running-agent handle — call {@link RunningAgent#stop()} / use
+     *         try-with-resources to shut down the agent cleanly
+     * @throws IllegalStateException on any startup failure: missing {@code path/lib/} directory,
+     *                               conflicting CLI arguments passed via {@link #argument(String...)}
+     *                               that collide with the auto-injected ones (e.g., explicit
+     *                               {@code --connector-listen} while {@link #openLocalAccess()}
+     *                               was also called), signature drift in the agent's
+     *                               {@code Launcher.start} (return type no longer {@code Boolean}),
+     *                               or the agent itself returning {@code false} from
+     *                               {@code Launcher.start}. On any such failure the launcher
+     *                               rolls back the system-property snapshot, restores
+     *                               {@code System.out} and the thread context classloader, and
+     *                               closes the agent's {@code URLClassLoader}.
+     */
     public RunningAgent start() {
         // ---- 1. Resolve layout — may throw before any global mutation ----
         Path libs = resolveDistPath();
@@ -1088,6 +1128,13 @@ public final class DeployedAgentLauncher {
             }
         }
 
+        /**
+         * The isolated {@link URLClassLoader} the agent was loaded through. Parented at
+         * {@link ClassLoader#getPlatformClassLoader()}; exposes the dist's {@code lib/} +
+         * {@code lib_ext/} jars plus the extension's own code source. Useful for reflective
+         * assertions against agent-internal classes from within a test; most tests do not
+         * need it.
+         */
         public ClassLoader classLoader() {
             return classLoader;
         }

@@ -37,19 +37,30 @@ import java.util.function.Predicate;
  *
  * <h2>Typical usage</h2>
  * <pre>{@code
- * FakeAgentWebhookV1 webhook = harness.webhook();
+ * // Single-shot stub, happy path:
+ * agent.webhook().whenSent("https://recipe/webhook")
+ *     .thenReturn(200, "{\"id\":\"abc\"}");
  *
- * // Scenario: recipe answers 503 twice, then 200.
- * webhook.whenSent("https://recipe/webhook")
+ * agent.mockMvc().perform(agent.request(MyController::fire));
+ *
+ * // Assert against the captured call log.
+ * SentCall call = agent.webhook().lastCall();
+ * assertEquals(CallKind.SEND, call.kind());
+ * assertEquals("https://recipe/webhook", call.url());
+ *
+ * // Deserialize the response. The .as(...) signature requires an explicit mapper —
+ * // pass the harness's shared one via agent.agentExtension().getTools().objectMapper().
+ * Ack ack = call.response().as(Ack.class,
+ *     agent.agentExtension().getTools().objectMapper());
+ * assertEquals("abc", ack.id());
+ *
+ * // Multi-attempt scenario: recipe answers 503 twice, then 200. The record constructor
+ * // takes six positional args (statusCode, body, bodyTruncated, headers, attemptCount, elapsed).
+ * agent.webhook().whenSent("https://recipe/webhook")
  *     .thenReturnSequence(
- *         WebhookResponses.of(503, "retry me"),
- *         WebhookResponses.of(503, "retry me"),
- *         WebhookResponses.of(200, "{\"id\":\"abc\"}"));
- *
- * harness.mockMvc().perform(agent.request(MyController::fire));
- *
- * assertEquals(3, webhook.callsFor("https://recipe/webhook").size());
- * assertEquals("abc", webhook.lastCall().response().as(Ack.class).id());
+ *         new WebhookResponse(503, "retry me", false, Map.of(), 1, Duration.ZERO),
+ *         new WebhookResponse(503, "retry me", false, Map.of(), 2, Duration.ZERO),
+ *         new WebhookResponse(200, "{\"id\":\"abc\"}", false, Map.of(), 3, Duration.ZERO));
  * }</pre>
  */
 public final class FakeAgentWebhookV1 implements AgentWebhookV1 {
