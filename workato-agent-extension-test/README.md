@@ -892,6 +892,27 @@ start();
 the first argument and merge into whatever the base `config.yml` already has
 for it.
 
+### Bare boot — launch the dist's `config.yml` verbatim
+
+If `start()` is called without any configuration call on the default profile
+(no `.controllerClass(...)`, `.property(...)`, `.properties(...)`, or
+`.yaml(...)`), the runner leaves that profile out of the merged `config.yml`
+entirely. The dist's own `conf/config.yml` is passed through unchanged, and
+the agent loads whatever extensions are declared there — same semantics as
+production.
+
+```java
+try (DeployedAgentLauncher.RunningAgent agent =
+        DeployedAgentLauncher.create("bare", DIST).start()) {
+    agent.awaitGatewayConnectedAndKeepAlive(Duration.ofSeconds(60));
+}
+```
+
+This is the shape used for a smoke test that just verifies "the installed
+dist comes online against the Workato gateway" without touching any
+extension wiring. The profile name is still required by `create(...)` but
+behaves as a label only — nothing is written for it.
+
 ### Keeping the dist path out of version control
 
 The `dist` argument of `create(...)` is mandatory and typically points at a
@@ -946,6 +967,7 @@ Accessors on `RunningAgent` (`AutoCloseable`):
 | `requestFor(Controller::method [, pathVars])`     | An `HttpRequest.Builder` with URL + HTTP method pre-filled from the annotation; caller adds `.header(...)` / `.POST(publisher)` / `.timeout(...)` and finishes with `.build()`. Pairs with `send(request)`.      |
 | `send(HttpRequest)`                               | Sends the request through the same `HttpClient` the convenience methods use (5-second connect timeout, string body handler).                                                                                     |
 | `awaitGatewayConnected(Duration)`                 | Blocks until `"Connected to gateway"` appears in the agent's log, or times out. Returns the full matching line.                                                                                                  |
+| `awaitGatewayConnectedAndKeepAlive(Duration)`     | Waits for the gateway marker, prints a keep-alive banner, then blocks the calling thread indefinitely so the agent stays online. Interrupt the test runner in the IDE to shut down.                              |
 | `classLoader()`                                   | The agent's isolated `URLClassLoader`.                                                                                                                                                                           |
 | `stop()` / `close()`                              | Shuts the agent down, restores stdout, releases the classloader.                                                                                                                                                 |
 

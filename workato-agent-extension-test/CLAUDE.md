@@ -631,6 +631,8 @@ public final class DeployedAgentLauncher {
 
         public String awaitGatewayConnected(Duration timeout) throws TimeoutException, InterruptedException;
 
+        public void awaitGatewayConnectedAndKeepAlive(Duration timeout) throws TimeoutException, InterruptedException;
+
         public void stop();                                   // AutoCloseable
     }
 }

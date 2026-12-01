@@ -4,17 +4,17 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.workato.agent.extension.demo.DeployedAgentDist;
 import com.workato.agent.extension.test.DeployedAgentLauncher;
 import com.workato.agent.extension.test.DeployedAgentLauncher.RunningAgent;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledIf;
 
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.Base64;
 import java.util.Map;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Runs {@link ConfigExtension} inside the real on-prem agent via
@@ -24,7 +24,8 @@ import static org.junit.jupiter.api.Assertions.*;
  * in the agent, so only one @Test method may run per JVM invocation.
  * Run one method at a time from the IDE.
  */
-@Disabled("Manual-only — needs deployed+activated agent at AGENT_DIST; run one method per JVM.")
+@DisabledIf(value = "com.workato.agent.extension.demo.DeployedAgentDist#isRunningOnGitHub",
+        disabledReason = "Needs a locally deployed+activated agent at AGENT_DIST; skipped on CI.")
 class ConfigExtensionDeployedTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -73,16 +74,7 @@ class ConfigExtensionDeployedTest {
                 // No .openLocalAccess(...) → full gateway mode.
                 .start()) {
 
-            String line = agent.awaitGatewayConnected(Duration.ofSeconds(60));
-            assertNotNull(line, "awaitGatewayConnected returned null");
-            assertTrue(line.contains("Connected to gateway"),
-                    "unexpected gateway marker line: " + line);
-
-            // Keep the agent alive indefinitely so a developer can trigger real recipes against
-            // it (Step 6 of the workflow in README.md). Stop the test runner in the IDE to
-            // interrupt; try-with-resources then shuts the agent down cleanly.
-            System.out.println("Agent connected to gateway — keeping alive. Stop the test runner to shut down.");
-            Thread.currentThread().join();
+            agent.awaitGatewayConnectedAndKeepAlive(DeployedAgentDist.GATEWAY_CONNECT_TIMEOUT);
         }
     }
 }

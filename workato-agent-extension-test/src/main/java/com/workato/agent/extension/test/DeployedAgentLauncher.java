@@ -931,7 +931,16 @@ public final class DeployedAgentLauncher {
         Map<String, Object> extensions = root.get(EXTENSIONS_SECTION) instanceof Map<?, ?> existing
                 ? new LinkedHashMap<>((Map<String, Object>) existing)
                 : new LinkedHashMap<>();
-        extensions.putAll(extensionProfiles);
+        // Skip profiles whose map is empty — the constructor always seeds the default profile
+        // with an empty LinkedHashMap, so a bare-boot test (no .property / .controllerClass /
+        // .yaml / .extensionProperty calls) must not overwrite a same-named entry already in
+        // config.yml. A profile only lands in the merged config once at least one property has
+        // been set on it.
+        for (Map.Entry<String, Map<String, Object>> entry : extensionProfiles.entrySet()) {
+            if (!entry.getValue().isEmpty()) {
+                extensions.put(entry.getKey(), entry.getValue());
+            }
+        }
         root.put(EXTENSIONS_SECTION, extensions);
 
         try {
@@ -1194,6 +1203,25 @@ public final class DeployedAgentLauncher {
                 }
                 Thread.sleep(250);
             }
+        }
+
+        /**
+         * Waits for the gateway-connected marker via {@link #awaitGatewayConnected(Duration)},
+         * then holds the calling thread indefinitely so the agent stays online — intended for
+         * tests whose purpose is to keep the agent connected while a developer triggers real
+         * recipes against it from the Workato cloud UI. Stop the test runner in the IDE to
+         * interrupt; the surrounding try-with-resources then shuts the agent down cleanly.
+         *
+         * @throws java.util.concurrent.TimeoutException when the marker does not appear within
+         *                                               {@code timeout} (same contract as {@link #awaitGatewayConnected(Duration)}).
+         * @throws InterruptedException                  when the blocking join is interrupted (the normal way
+         *                                               this method returns — the test runner interrupting the test thread).
+         */
+        public void awaitGatewayConnectedAndKeepAlive(Duration timeout)
+                throws java.util.concurrent.TimeoutException, InterruptedException {
+            awaitGatewayConnected(timeout);
+            System.out.println("Agent connected to gateway — keeping alive. Stop the test runner to shut down.");
+            Thread.currentThread().join();
         }
 
         /**
