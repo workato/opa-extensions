@@ -32,16 +32,14 @@ Official product docs: <https://docs.workato.com/en/on-prem/agents/extension>
 
 ## What is an agent extension?
 
-An extension is a Java JAR dropped into the agent's `lib_ext/` directory. It
-contains a Spring `@RestController` that the agent mounts under
-`/ext/{profile-name}/*`. Each extension gets its own isolated Spring context
-inside the agent, so your code runs with its own beans and its own classloader
-while still having read access to the agent's internal services through
-autowiring.
+An extension is a Java JAR that adds a Spring `@RestController` to the Workato
+on-prem agent. Each extension runs in its own isolated Spring context with its
+own beans and its own classloader, so extensions do not interfere with each
+other.
 
-The agent calls your controller when a Workato recipe sends a request to the
-extension endpoint; your controller does whatever work it needs (talk to an
-internal system, transform data, call a database) and returns a response.
+When a Workato recipe calls your extension endpoint, your controller does
+whatever work it needs (talk to an internal system, transform data, call a
+database) and returns a response.
 
 ## Quick start
 
@@ -104,7 +102,8 @@ extensions:
 ### 4. Deploy
 
 Build your JAR, copy it into `WORKATO_AGENT_HOME/lib_ext/`, restart the agent.
-Requests from Workato arrive at `POST /ext/my-extension/my-operation`.
+Once the agent has restarted, Workato recipes targeting the matching custom
+connector will reach your controller.
 
 > **Restart required to add, remove, or load code for extensions.** Dropping a
 > new JAR into `lib_ext/` or adding a new entry under `extensions:` does not
@@ -148,9 +147,8 @@ public interface AgentExtensionV1 {
 }
 ```
 
-Autowire this. One instance exists per extension endpoint; it is scoped to
-your extension's isolated Spring context. The bean name is `"agentExtension"`,
-but you should autowire by type, not by name.
+Autowire this by type. One instance exists per extension, scoped to your
+extension's own Spring context.
 
 - `getContext()` — your profile name and YAML configuration (see below).
 - `webhook()` — outbound HTTP transport (see `AgentWebhookV1` below).
@@ -182,9 +180,7 @@ site-dependent visibility — see the dedicated [Property injection with
 and the collision rule.
 
 > **Each extension sees only its own profile.** There is no API for discovering
-> other extensions' configuration. (Note that this does not provide full
-> isolation on its own: an extension controller still shares a Spring parent
-> context with agent internals and can reach other beans by autowiring.)
+> other extensions' configuration.
 
 ### `AgentExtensionContextV1.AgentConfiguration` — map view of a YAML section
 
