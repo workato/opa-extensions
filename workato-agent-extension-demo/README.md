@@ -26,6 +26,10 @@ development-and-debug workflow.
     - [Step 5 — Integration-test with
       `DeployedAgentLauncher`](#step-5--integration-test-against-a-real-opa-deployedagentlauncher)
     - [Step 6 — Debug the full Workato → OPA chain](#step-6--debug-the-full-workato--opa-chain)
+- [Implementation patterns](#implementation-patterns) — cheat sheet of idioms pulled out of the four reference
+  extensions
+- [Reusing `CLAUDE.md` in your own extension repo](#reusing-claudemd-in-your-own-extension-repo) — the companion
+  `CLAUDE.md` doubles as a Claude-agent template for your project
 - [Project setup: dependencies on the sibling modules](#project-setup-dependencies-on-the-sibling-modules)
 - [Building extension](#building-extension)
 
@@ -372,6 +376,184 @@ This loop is the fastest way to reproduce production-only bugs
 (classloader clashes with `lib_ext/`, Jetty buffering, header handling in
 the tunnel) without any build/deploy churn — rebuild only your extension
 class, re-run the test, iterate.
+
+## Implementation patterns
+
+Idioms pulled out of the four reference extensions that recur when
+authoring a real one. Each is a short cheat-sheet entry — follow the
+pointer to the source file for the full context.
+
+### Health probe separate from the heavy action
+
+Expose a cheap, side-effect-free `GET` that returns `{"ok": true}`, and
+have the Ruby connector's `test:` lambda target it. Keeps the Workato
+"Connect" button from exercising the signing / auth / upstream-HTTP paths
+during a connection test. See `SecurityExtension.ping()` and
+`TimerExtension.health()`.
+
+### Do NOT use the YAML key `secret:` anywhere in your extension section
+
+The agent's `SecretsPreprocessor` walks the YAML tree and intercepts
+**any map that has `secret:` as a direct child**, treating the whole map
+as a secret-provider specification: resolve the value of `secret:` as a
+secret ID via `SecretsProviderHolder`, then replace the whole map with
+the resolved value. So this:
+
+```yaml
+extensions:
+  my-ext:
+    controllerClass: com.example.MyExtension
+    secret: HA63A3043AMMMM   # ← traps the whole `my-ext` map
+```
+
+is interpreted as «fetch the secret with ID `HA63A3043AMMMM` and replace
+the `my-ext` map with it» — the sibling `controllerClass:` entry
+disappears, the extension never loads. Even if a real provider is wired,
+that is not what the author meant. In local-HTTP test mode no provider is
+configured, so config parsing fails outright with
+`ConfigParserException: Secret provider is not configured` and the
+extension never registers.
+
+Pick any other name (the demo uses `signing-secret:`). Only the literal
+string `secret` as a direct map child is reserved —
+`secrets:` (plural), `my-secret:`, `signing-secret:`, `api-secret:` are
+all safe. See the comment in `SecurityExtension.computeDigest()`.
+
+### Error-response shape for Workato connectors
+
+Throw unchecked exceptions (`IllegalArgumentException` and custom
+`BadRequestException` / `NotFoundException`) from your handler, catch them
+with `@ExceptionHandler` methods, return
+`ResponseEntity.status(...).body(Map.of("error", msg))`. The
+`{"error": …}` shape is what the Ruby connector's `after_error_response`
+parses out to surface a readable message in the recipe editor. See
+`TimerExtension.handleBadRequest` / `handleNotFound` and
+`ConfigExtension.badRequest`.
+
+### `InitializingBean` + daemon scheduler + `DisposableBean` for background work
+
+For periodic emission / polling / async queues, implement
+`InitializingBean.afterPropertiesSet()` to create the
+`ScheduledExecutorService` after properties are injected, and
+`DisposableBean.destroy()` to `shutdownNow()` + `awaitTermination(2, SECONDS)`
+on unload. Name the thread and mark it daemon so it does not block JVM
+shutdown. See `TimerExtension.afterPropertiesSet()` / `destroy()`.
+
+### DCL-lazy shared `HttpClient` + `DisposableBean`
+
+For a shared heavy resource (HTTP client, DB pool, …), use the
+double-checked-locking idiom with a `volatile` field so the first request
+builds it and later requests reuse it; `DisposableBean.destroy()` closes
+it on unload. See `NtlmExtension.client()` / `destroy()`.
+
+### Jackson records with `@JsonProperty` for the Workato JSON contract
+
+Workato SDK uses `snake_case` field names. Define request/response DTOs
+as Java records and annotate every component with
+`@JsonProperty("snake_case")`, keeping the Java field name in camelCase.
+Avoids a custom `PropertyNamingStrategy` and keeps the mapping explicit
+per field. See the record cluster at the bottom of `TimerExtension.java`.
+
+### Dedup header on webhook delivery
+
+`AgentWebhookV1.send(...)` is at-least-once (see the API README). Attach
+`X-Workato-Event-Id: <random UUID>` on every delivery so Workato triggers
+de-duplicate retries on their side — otherwise a retried delivery fires
+the recipe twice. See `TimerExtension.emit()`.
+
+### Double validation: connector quick check + server authoritative
+
+The connector can do a cheap preflight check for faster feedback in the
+recipe editor, but the authoritative validation lives on the server.
+`ConfigExtension.check()` enforces `username.length() > 10`; the Ruby
+connector's quick check uses `> 5`. Keep the two thresholds consistent
+with explicit comments on both sides. See `ConfigExtension.check()`
+Javadoc.
+
+### Layered SSRF mitigation for URL-input extensions
+
+When a request header or body feeds an outbound `HttpGet` / `HttpPost`
+URL, layer validations in this order: (1) scheme allow-list (`http` /
+`https` only); (2) require non-null host; (3) reject `userinfo` to avoid
+racing with auth headers; (4) operator-supplied host allow-list (exact +
+`*.suffix` wildcard, IDN-normalised). Document that an empty allow-list
+is "allow all" for dev convenience and MUST be configured in production.
+See `NtlmExtension.parseHttpUri()` / `hostAllowed()` + class Javadoc.
+
+### Sensitive-header handling rules
+
+When a controller accepts credentials in a header, write a short rules
+block in the class Javadoc covering: never log the raw value (not even at
+DEBUG), never persist / forward to other sinks, scrub `toString()` on any
+carrier object, strip the header before emitting diagnostic payloads from
+`@ExceptionHandler`. See `NtlmExtension` class Javadoc ("Maintenance
+rules").
+
+### Schedule-before-publish for concurrent lookup safety
+
+When a scheduled job is paired with a map registration, call
+`scheduler.scheduleWithFixedDelay(...)` and assign the returned `future`
+to the registration object BEFORE `active.put(id, sub)`, so any
+concurrent lookup of `active` is guaranteed to see a non-null `future` to
+cancel. See the comment in `TimerExtension.subscribe()`.
+
+### Test-side: in-process HTTP sink for webhook / upstream calls
+
+For `*ExtensionDeployedTest`s that need a reachable upstream (webhook
+target, NTLM upstream, …), spin up a tiny
+`com.sun.net.httpserver.HttpServer` on `127.0.0.1:0` in the test, capture
+each exchange on `AtomicInteger` counters + a payload buffer, and assert
+on the captured values. See `TimerExtensionDeployedTest` and the
+reusable `ntlm/LocalUpstreamServer.java` helper.
+
+### Test-side: poll-with-timeout for asynchronous delivery
+
+For tests that assert on scheduler ticks / async callbacks, use a
+`pollFor(...)` helper with a budget instead of `Thread.sleep(...)` — the
+test completes as soon as the condition is met and fails loudly with a
+message at the end of the budget. See `awaitCallsAtLeast(...)` in
+`TimerExtensionTest`.
+
+## Reusing `CLAUDE.md` in your own extension repo
+
+The companion [`CLAUDE.md`](CLAUDE.md) next to this file is designed to
+double as a **copy-paste starting template** for Claude agents (or any
+other AI assistant that reads a repo-level markdown brief) working on
+your own extension codebase. Drop it into the root of your extension
+repo once you clone one of the four subdirectories as a starting point,
+and your agent inherits every invariant that keeps extensions aligned
+with the Workato on-prem agent — reserved YAML keys, Jackson `@JsonProperty`
+contract, error-response shape, resource-lifecycle rules, SSRF mitigation
+layering, credential-header handling, `*ExtensionDeployedTest`
+conventions, Ruby connector layout, `bundle` resolution tree.
+
+Most sections apply verbatim. A short callout at the top of the file
+("**This file doubles as a copy-paste template for Claude agents on your
+own extension repo**") lists the handful of workspace-specific lines to
+rewrite for your own layout, and each such line is marked inline with a
+`TEMPLATE NOTE:` tag — so adopting the file is a mechanical find-and-replace
+pass over those markers:
+
+- swap the `../workato-agent-extension-{api,test}/README.md` sibling
+  paths for the Maven coordinates / GitHub-hosted copies of the same
+  READMEs;
+- swap `project(':workato-agent-extension-{api,test}')` Gradle project
+  references for `com.workato.agent:workato-agent-extension-{api,test}:<version>`
+  Maven coordinates (GitHub Packages);
+- delete the Apache HttpClient 4.5.14 inline-pin bullet if your extension
+  does not use it (NTLM-specific);
+- create your own `MyAgentDist`-style helper class (copy
+  `DeployedAgentDist.java` wholesale, rename — the shape is preserved in
+  the template);
+- replace the "What this module is" one-liner with your own extension's
+  description.
+
+If you use Claude Code or a similar AI agent on your extension codebase,
+dropping this file into your repo root is the fastest way to teach the
+agent the invariants that keep extensions working with the agent runtime.
+Without it, the agent has to re-derive them from the sibling module
+READMEs every time, which is both slower and less reliable than a
+curated local brief.
 
 ## Project setup: dependencies on the sibling modules
 
