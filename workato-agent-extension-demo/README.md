@@ -12,16 +12,19 @@ development-and-debug workflow.
 
 - [Configuration](#configuration) — how the agent loads an extension from `config.yml`
 - [Using extension endpoints](#using-extension-endpoints) — URL shape your Workato connector targets
-- [Endpoint controller shape](#endpoint-controller-shape) — pointer to the API guide
+- [Endpoint controller shape](#endpoint-controller-shape) — cheat sheet of Extension API building blocks + pointer to
+  the API guide
 
 **Building a new extension**
 
 - [Development workflow](#development-workflow) — six steps end-to-end from Java extension to full Workato → OPA debug
     - [Step 1 — Write the Java extension class](#step-1--write-the-java-extension-class)
-    - [Step 2 — Unit-test with `AgentExtensionHarness`](#step-2--unit-test-the-controller-with-agentextensionharness-no-opa)
+    - [Step 2 — Unit-test with
+      `AgentExtensionHarness`](#step-2--unit-test-the-controller-with-agentextensionharness-no-opa)
     - [Step 3 — Write the Ruby connector](#step-3--write-the-ruby-connector)
     - [Step 4 — Spec the connector with the SDK](#step-4--spec-the-connector-with-the-workato-connector-sdk-no-opa)
-    - [Step 5 — Integration-test with `DeployedAgentLauncher`](#step-5--integration-test-against-a-real-opa-deployedagentlauncher)
+    - [Step 5 — Integration-test with
+      `DeployedAgentLauncher`](#step-5--integration-test-against-a-real-opa-deployedagentlauncher)
     - [Step 6 — Debug the full Workato → OPA chain](#step-6--debug-the-full-workato--opa-chain)
 - [Project setup: dependencies on the sibling modules](#project-setup-dependencies-on-the-sibling-modules)
 - [Building extension](#building-extension)
@@ -79,19 +82,33 @@ worked examples of the client side.
 
 ## Endpoint controller shape
 
-Every extension is a Spring `@RestController`. The authoritative API surface
-— allowed packages, injection points, lifecycle, and a worked example — is
-in [`../workato-agent-extension-api/README.md`](../workato-agent-extension-api/README.md).
+Every extension is a Spring `@RestController` that autowires
+`AgentExtensionV1` — the single entry point into the Extension API. Which
+building block you reach for depends on what the extension needs to do:
+
+| What you need                                              | Reach for                                                                       | At a glance                                                                                                                                                                                   |
+|------------------------------------------------------------|---------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Read your extension's YAML section                         | `agent.getContext().getProfileConfiguration()`                                  | Unmodifiable map view of the `extensions.<name>:` block from `config.yml`. Snapshot captured at startup — does not refresh.                                                                   |
+| Read per-request connection secrets                        | `agent.getContext().getConnectionProperties()`                                  | Unmodifiable map view of the connection payload (OAuth tokens, per-tenant URLs). Exposes `contentHash()` as a stable SHA-256 cache key.                                                       |
+| Inject one YAML / connection key into a field or parameter | `@Value("${key}")` on a field, `Supplier<T>` field, or handler-method parameter | Plain fields see profile only; `Supplier<T>` fields and handler-method parameters see both profile and connection. Profile wins on key collision.                                             |
+| Push an event back to a Workato recipe                     | `agent.webhook().send(url, body)` / `.wakeup(url)`                              | Synchronous POST with retries + exponential backoff. Defaults from the profile's `webhook:` YAML section; per-call override via `RetryPolicy` withers. Response is a `WebhookResponse.as(…)`. |
+| Deserialize JSON with the agent's Jackson                  | `agent.getTools().objectMapper()`                                               | The agent's shared `ObjectMapper` — do not reconfigure (call `.copy()` first if you need a custom module registration).                                                                       |
+| The extension's own identity                               | `agent.getContext().getProfileName()`                                           | The YAML key under `extensions:`, stable for the agent process lifetime.                                                                                                                      |
+
+Full contracts — allowed package list for the controller, the full `@Value`
+visibility matrix, `RetryPolicy` fields and retry formula, the
+subscribe/unsubscribe webhook pattern, migration from legacy types — live in
+[`../workato-agent-extension-api/README.md`](../workato-agent-extension-api/README.md).
 
 For concrete examples of each pattern in use, open the per-extension READMEs
-linked in the **Available extensions** table above.
+linked in the [Available extensions](#available-extensions) table below.
 
 ## Development workflow
 
 End-to-end for a new extension. The six steps below mirror the layered test
-pyramid that already covers every extension in **Available extensions** above;
-each has its own detailed section further down with code, Gradle commands, and
-troubleshooting.
+pyramid that already covers every extension in
+[Available extensions](#available-extensions); each has its own detailed
+section further down with code, Gradle commands, and troubleshooting.
 
 ```
 ┌────────────────────────────────┐                         ┌──────────────────────────────────┐
@@ -139,17 +156,76 @@ helpers in step 5 (`Ref1..Ref10` do not declare `throws`).
 
 ### Step 2 — Unit-test the controller with `AgentExtensionHarness` (no OPA)
 
-Add `<Name>Test` under `src/test/java/com/workato/agent/extension/demo/<name>/`. The
-harness wires your controller into a hermetic Spring `MockMvc` context — no
-Jetty, no classloader isolation, no network. It takes milliseconds and runs
-on every `./gradlew test`.
+**What `AgentExtensionHarness` is.** A Spring MVC + `MockMvc` test harness
+that mirrors the agent's per-endpoint runtime **without starting the
+agent**: same bean names (`"agentExtension"`, …), same `/ext/{profile}/*`
+servlet prefix, same property-source semantics, same unmodifiable
+`AgentConfiguration` / `ConnectionProperties` contracts (down to
+bit-identical `contentHash()`), same `@Value` visibility matrix (plain
+field = profile only; `Supplier<T>` or handler parameter = both profile
+and connection), same profile-wins collision rule. A controller that
+passes under the harness runs identically in production.
 
-Covers: `@Autowired AgentExtensionV1`, `@Value("${…}")` injection with the
-agent's dot-literal semantics, `/ext/{profile}/*` routing, `@PathVariable` /
-`@RequestBody`, your `@ControllerAdvice` beans. Does *not* cover: Jetty
-specifics, classloader isolation from `lib_ext/`, mTLS tunnel. Full DSL +
-troubleshooting table: see **Java extension tests** below and
-`../workato-agent-extension-test/README.md`.
+**Why / when to reach for it.** The default choice for extension tests:
+fast (milliseconds), hermetic (no I/O, no sockets), CI-friendly. Covers
+the ~95 % of scenarios that are pure Spring wiring:
+
+- `@Autowired AgentExtensionV1` (and its nested `AgentExtensionContextV1`
+  / `AgentWebhookV1` via the scripted `FakeAgentWebhookV1` /
+  `AgentToolsV1.objectMapper()`);
+- `@Value("${…}")` with the agent's dot-literal lookup semantics;
+- request routing to `/ext/{profile-name}/*`, `@PathVariable`,
+  `@RequestBody`, Spring MVC content negotiation;
+- `@ControllerAdvice` and any service beans the controller depends on;
+- outbound webhook calls captured via `agent.webhook()` — assert the
+  call log and stub responses with `whenCalled(url).thenReturn(...)`.
+
+Does **not** cover: Jetty-specific HTTP behaviour (chunked encoding,
+timeout boundaries), classloader isolation from `lib_ext/`, the real
+mTLS tunnel. Those are the cases step 5 (`DeployedAgentLauncher`) exists
+for.
+
+**How it is wired.** Add `<Name>Test` under
+`src/test/java/com/workato/agent/extension/demo/<name>/`. Minimal shape:
+
+```java
+
+@RegisterExtension
+static AgentExtensionHarness agent = AgentExtensionHarness.extension("my-profile")
+        .yaml("extensions/my-profile.yml");   // controller class picked up from YAML
+
+@Test
+void opAnswers() throws Exception {
+    agent.mockMvc().perform(agent.request(MyController::op)
+            .contentType(APPLICATION_JSON).content("{\"x\":1}"));
+}
+```
+
+A `@RegisterExtension static` field triggers JUnit 5 class-level
+callbacks — one Spring context per class (fast). Inside `@Nested` classes
+where static fields are not allowed, use a non-static field and the
+harness switches to per-method lifecycle automatically.
+
+`agent.request(Controller::method, pathVars…)` reads the method's
+`@GetMapping` / `@PostMapping` / … at runtime and builds the full
+MockMvc request — HTTP method and URL (`/ext/{profile}/…`) in one go,
+no route-string duplication.
+
+**Where to dig further.** The full builder surface — `.property(k, v)`,
+`.yaml(resource)`, `.connection(...)` / `.connectionYaml(...)`,
+`.bean(name, instance)`, `.configuration(Config.class)`,
+`.parentContext(ctx)` for inheriting an existing Spring
+`ApplicationContext`, controller method-reference resolution rules, and
+the `FakeAgentWebhookV1` DSL for scripting webhook responses — is
+documented in
+[`../workato-agent-extension-test/README.md`](../workato-agent-extension-test/README.md)
+and in the Javadoc on
+`com.workato.agent.extension.test.AgentExtensionHarness` (shipped in the
+`-javadoc` classifier of `workato-agent-extension-test` on GitHub
+Packages; IDE will attach it automatically if it is on the test
+classpath). The [Java extension tests](#java-extension-tests) section
+later in this document is a quick practical overview with a
+troubleshooting table.
 
 ### Step 3 — Write the Ruby connector
 
@@ -174,16 +250,53 @@ and asserts behaviour against VCR cassettes under `src/test/resources/tape_libra
 harness is pinned to `record: :none`, so an unmocked request fails loudly
 rather than silently reaching the network. Full workflow (hand-editing
 cassettes, re-recording against a live agent, cleanup before commit): see
-**Ruby custom-connector tests** below.
+[Ruby custom-connector tests](#ruby-custom-connector-tests) below.
+
+**Run under the Java JUnit suite.** Each spec file has a companion
+`<Name>ConnectorRspecTest.java` with a single `@Test` that calls
+`ConnectorRspecRunner.runAndAssertPasses()` — so the Ruby suite rides
+into the same `./gradlew test` invocation as the controller unit tests
+(step 2) and the `*ExtensionDeployedTest` integration tests (step 5),
+and shows up in the same JUnit report. The runner, the IntelliJ
+integration (works in IDEA Community without a Ruby plugin), and the
+terminal fallback for narrowing to a single example are documented in
+[Ruby custom-connector tests](#ruby-custom-connector-tests) below.
 
 ### Step 5 — Integration-test against a real OPA (`DeployedAgentLauncher`)
 
-Add `<Name>ExtensionDeployedTest` under
-`src/test/java/com/workato/agent/extension/demo/<name>/`. This is the first
-step that touches an actual agent on disk. The launcher loads the dist's
-own `agent-core` + `extension-api` via an isolated `URLClassLoader`, drops
-your extension class into it, writes a merged `config.yml`, and runs the
-agent in-process in the test JVM.
+**What a `DeployedTest` is.** Unlike the `AgentExtensionHarness` of step 2
+(which is a hermetic `MockMvc` runtime with no agent), a `DeployedTest`
+boots the real OPA agent **inside the test JVM**. The launcher loads the
+dist's own `agent-core` + `extension-api` jars through an isolated
+`URLClassLoader`, drops your extension class into them, writes a merged
+`config.yml`, and starts the agent. The end result is indistinguishable
+from `bin/run.sh` starting the agent — same Jetty server, same `lib_ext/`
+loading rules, same gateway handshake — except the whole stack runs in the
+same process as your test, so IDE breakpoints fire anywhere in the chain
+(your controller, Spring dispatcher, `agent-core` internals).
+
+**Why alongside `AgentExtensionHarness`?** The mock harness in step 2
+covers the ~95 % of test scenarios that are pure Spring wiring
+(`@Autowired`, `@Value`, routing, the webhook fake) — fast, hermetic,
+CI-friendly. `DeployedAgentLauncher` fills the remaining ~5 % that the
+mock cannot reach:
+
+- **classloader isolation from `lib_ext/`** — surfaces shaded-jar collisions
+  with agent-provided Spring / Jackson / etc. that the mock classpath hides;
+- **real Jetty binding** — chunked encoding, `Expect: 100-continue`,
+  streaming / async behaviour, HTTP timeouts;
+- **real mTLS tunnel to Workato** — activation certs + trust store + egress
+  to `sg*.workato.com` all exercised end-to-end;
+- **real agent `ApplicationContext`** — beans only the live agent exposes,
+  which an extension might depend on via autowiring.
+
+Reach for a `DeployedTest` for an end-to-end smoke test of a new extension,
+to reproduce a prod-only bug, or as the long-lived harness for debugging
+a real recipe run (step 6). Day-to-day iteration stays on
+`AgentExtensionHarness`.
+
+**How it is wired.** Add `<Name>ExtensionDeployedTest` under
+`src/test/java/com/workato/agent/extension/demo/<name>/`.
 
 These tests depend on per-machine state (deployed agent path, activated
 certs), so they are gated with
@@ -193,20 +306,34 @@ locally against the dev's deployed agent but auto-skip on GitHub CI. Use
 the shared `DeployedAgentDist.AGENT_DIST` constant instead of inlining a
 per-test `Path`.
 
-Two complementary modes, both present in every `*ExtensionDeployedTest`:
+Run **one `@Test` method per JVM invocation** — the agent's `Launcher`
+state machine does not permit a second `start()` in the same JVM, so
+running the whole class in one run fails the second method.
+
+**Two complementary modes**, both present in every `*ExtensionDeployedTest`:
 
 - **`openLocalAccess()` + direct HTTP** — opens a local port on the agent
   and calls the controller via `agent.httpPost(Controller::method, body)` /
   `agent.requestFor(Controller::method).header(…).build()` + `agent.send(req)`.
   Verifies the full in-agent path (classloader isolation, Jetty binding,
   Spring dispatch) without needing the Workato cloud. In this mode the agent
-  does **not** connect to the gateway (by design — see the mode table in
-  `../workato-agent-extension-test/README.md`).
+  does **not** connect to the gateway (by design).
 - **No `openLocalAccess()` + `awaitGatewayConnected(Duration)`** — the agent
   stays in full gateway mode and the test blocks until the
   `"Connected to gateway"` marker appears on stdout. Verifies activation
   certs + egress to `sg*.workato.com` + mTLS handshake. This is the mode
   used as the launchpad for step 6.
+
+**Where to dig further.** The full builder surface — tweaking foreign
+profiles, overriding `workato.properties` and the gateway trust-store,
+adding launcher args, `httpGet` / `requestFor` arity ladder, bare-boot
+shape, the mode table — is documented in
+[`../workato-agent-extension-test/README.md`](../workato-agent-extension-test/README.md)
+§ "Running against the real agent — `DeployedAgentLauncher`" and in the
+Javadoc on `com.workato.agent.extension.test.DeployedAgentLauncher`
+(shipped in the `-javadoc` classifier of `workato-agent-extension-test`
+on GitHub Packages; IDE will attach it automatically if it is on the
+test classpath).
 
 ### Step 6 — Debug the full Workato → OPA chain
 
@@ -264,12 +391,6 @@ classes inside their respective jars:
   packages, injection points, lifecycle).
 - [`../workato-agent-extension-test/README.md`](../workato-agent-extension-test/README.md) — test harness DSL, `MockMvc`
   patterns, `DeployedAgentLauncher` recipes.
-
-Historical note: these two modules used to be shipped as `extension-api-<version>.jar`
-and `extension-test-<version>.jar` inside each agent distribution, and the
-old `build.gradle` had `validateExtensionJars` / `extractExtensionReadmes`
-tasks that copied and unpacked them. All of that is gone — the modules build
-from source in this workspace.
 
 ## Building extension
 
@@ -340,13 +461,14 @@ Useful standalone Gradle tasks:
 ## Java extension tests
 
 Unit tests for the on-prem extensions live under
-`src/test/java/com/workato/agent/extension/demo/`. They run against the **mock Extension
-API** shipped as `extension-test-<version>.jar` — no running agent, no
-classloader isolation, no Jetty. The authoritative reference for the mock
-harness itself is
-[`../workato-agent-extension-test/README.md`](../workato-agent-extension-test/README.md)
-(generated on every build). The section below is a quick practical overview;
-anything that contradicts the generated reference, trust the reference.
+`src/test/java/com/workato/agent/extension/demo/`. They run against
+`AgentExtensionHarness` from the sibling `workato-agent-extension-test`
+module (declared as `testImplementation project(':workato-agent-extension-test')`)
+— no running agent, no classloader isolation, no Jetty. The authoritative
+reference for the harness itself is
+[`../workato-agent-extension-test/README.md`](../workato-agent-extension-test/README.md).
+The section below is a quick practical overview; anything that contradicts
+that README, trust the README.
 
 ### Running
 
