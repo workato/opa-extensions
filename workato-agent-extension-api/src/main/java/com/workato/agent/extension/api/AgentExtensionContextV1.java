@@ -76,6 +76,13 @@ public interface AgentExtensionContextV1 {
      * flagging the shadowed connection key. The connection map still reports
      * the connection-supplied value verbatim (it is a passthrough of what the
      * caller sent); only {@code @Value} resolution is overridden.
+     *
+     * @return never {@code null}. When the current request carries no
+     * connection payload (direct-HTTP call without
+     * {@code X-Workato-Connection-Properties} / absent connection
+     * configuration), returns an empty {@link ConnectionProperties}
+     * whose {@link ConnectionProperties#contentHash()} is the SHA-256
+     * of the empty canonical form.
      */
     ConnectionProperties getConnectionProperties();
 
@@ -93,8 +100,9 @@ public interface AgentExtensionContextV1 {
      *
      * <p>The implementation returned by {@link #getProfileConfiguration()} is an unmodifiable
      * view backed by a defensive copy — any mutating operation ({@code put}, {@code remove},
-     * {@code clear}, …) throws {@link UnsupportedOperationException}, and the agent's internal
-     * state is unaffected.
+     * {@code clear}, {@code putAll}, {@code entrySet().iterator().remove()},
+     * {@code Entry.setValue(...)}) throws {@link UnsupportedOperationException}, and the agent's
+     * internal state is unaffected.
      */
     interface AgentConfiguration extends Map<String, Object> {
     }
@@ -104,10 +112,12 @@ public interface AgentExtensionContextV1 {
      * Extends {@link Map} for the same reason {@link AgentConfiguration} does — the payload
      * <em>is</em> a map, so customers consume it with the standard JDK API.
      *
-     * <p>Like {@link AgentConfiguration}, the view is an unmodifiable snapshot: mutating ops
-     * throw {@link UnsupportedOperationException}. Unlike it, this view adds a single extra
-     * accessor, {@link #contentHash()}, intended as a cache key for state the extension
-     * derives from the current connection payload.
+     * <p>Like {@link AgentConfiguration}, the view is an unmodifiable snapshot: every mutating
+     * operation ({@code put}, {@code remove}, {@code clear}, {@code putAll},
+     * {@code entrySet().iterator().remove()}, {@code Entry.setValue(...)}) throws
+     * {@link UnsupportedOperationException}. Unlike it, this view adds a single extra accessor,
+     * {@link #contentHash()}, intended as a cache key for state the extension derives from the
+     * current connection payload.
      *
      * <h2>Hash contract</h2>
      * <ul>
@@ -125,8 +135,11 @@ public interface AgentExtensionContextV1 {
 
         /**
          * Lowercase hex SHA-256 fingerprint of the map contents. Stable across JVM instances
-         * for identical content. See the class-level javadoc for the canonical form that
-         * feeds the hash function.
+         * for identical content. See the class-level Javadoc for the canonical form that feeds
+         * the hash function.
+         *
+         * @return never {@code null}; always a 64-character lowercase hex string. An empty map
+         * hashes the empty canonical form (not {@code null}, not a sentinel).
          */
         String contentHash();
     }

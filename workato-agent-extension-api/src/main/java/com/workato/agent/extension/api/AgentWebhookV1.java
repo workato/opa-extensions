@@ -197,6 +197,21 @@ public interface AgentWebhookV1 {
      * {@link IllegalArgumentException}. Production {@code AgentWebhookV1Impl} always produces
      * valid instances; the explicit validation here fences off tests that hand-construct a
      * response with bogus values.
+     *
+     * @param statusCode    HTTP status code of the final attempt (100..599).
+     * @param body          response body as a UTF-8 string; possibly truncated (see
+     *                      {@link #bodyTruncated()}). {@code null} if the chain never produced
+     *                      a response body (network error path handled via
+     *                      {@link WebhookDeliveryException} instead).
+     * @param bodyTruncated {@code true} when the upstream body exceeded
+     *                      {@code webhook.response-cap-bytes} and was truncated at the limit.
+     * @param headers       unmodifiable view of the final response headers (case-preserving
+     *                      per the agent's HTTP client); per-key value lists also unmodifiable.
+     * @param attemptCount  number of HTTP attempts actually made (1-based; equals the
+     *                      {@link RetryPolicy#maxAttempts()} on exhaustion).
+     * @param elapsed       total wall-clock duration of the whole retry chain including
+     *                      inter-attempt sleeps. Normalised to {@link Duration#ZERO} by the
+     *                      canonical constructor when the caller passes {@code null}.
      */
     record WebhookResponse(
             int statusCode,
@@ -314,9 +329,35 @@ public interface AgentWebhookV1 {
      * The canonical constructor rejects obviously-nonsense configurations
      * ({@code maxAttempts < 1}, negative durations, {@code multiplier < 1.0},
      * {@code jitterFactor} outside {@code [0.0, 1.0]}, null predicates) with
-     * {@link IllegalArgumentException}. The agent-side YAML loader applies a softer policy —
-     * invalid values in {@code config.yml} log a WARN and fall back to {@link #DEFAULTS} for that
-     * specific key, so a typo does not keep the extension from loading.
+     * {@link IllegalArgumentException}. Every {@code with…} wither re-runs the same validation
+     * when constructing the new instance, so passing an out-of-range value to e.g.
+     * {@link #withJitter(double)} fails fast at the wither call site rather than drifting
+     * silently. The agent-side YAML loader applies a softer policy — invalid values in
+     * {@code config.yml} log a WARN and fall back to {@link #DEFAULTS} for that specific key,
+     * so a typo does not keep the extension from loading.
+     *
+     * @param maxAttempts          total number of HTTP attempts before giving up, including the
+     *                             first one (so {@code maxAttempts = 1} disables retries).
+     *                             Must be {@code >= 1}.
+     * @param initialDelay         delay applied after the first failed attempt before the second.
+     *                             Subsequent delays grow by {@code multiplier} up to
+     *                             {@code maxDelay}. Must be non-negative.
+     * @param multiplier           exponential-backoff growth factor per attempt. Must be a
+     *                             finite value {@code >= 1.0} ({@code 1.0} = constant interval,
+     *                             not exponential).
+     * @param maxDelay             upper bound on any single inter-attempt delay before jitter.
+     *                             Must be non-negative.
+     * @param jitterFactor         relative random spread applied to the base delay; {@code 0.0}
+     *                             = deterministic (good for tests), {@code 0.5} = ±50 %. Must be
+     *                             in {@code [0.0, 1.0]}.
+     * @param requestTimeout       per-attempt HTTP client timeout; applies independently to each
+     *                             attempt. Must be strictly positive.
+     * @param retryableStatusCode  predicate on the HTTP status code — {@code true} means
+     *                             "retry this status". Must be non-null. Defaults retry on
+     *                             5xx / 408 / 429.
+     * @param retryableException   predicate on the thrown {@link IOException} — {@code true}
+     *                             means "retry this network error". Must be non-null. Default
+     *                             retries all non-null {@link IOException}s.
      */
     record RetryPolicy(
             int maxAttempts,
@@ -456,6 +497,19 @@ public interface AgentWebhookV1 {
         private final int attemptCount;
         private final WebhookResponse lastResponse;
 
+        /**
+         * Use when the terminal failure was an HTTP response (retry budget exhausted while the
+         * agent still received replies — pass the final {@link WebhookResponse} as
+         * {@code lastResponse}). For terminal failures caused by a network-level exception, use
+         * the {@link #WebhookDeliveryException(String, String, int, WebhookResponse, Throwable)
+         * five-arg overload} instead so the cause chain is preserved.
+         *
+         * @param message       human-readable description shown via {@link #getMessage()}
+         * @param url           target URL the agent was trying to reach
+         * @param attemptCount  number of HTTP attempts actually made (1-based)
+         * @param lastResponse  final {@link WebhookResponse} from the last HTTP attempt, or
+         *                      {@code null} if the chain never produced one
+         */
         public WebhookDeliveryException(String message, String url, int attemptCount, WebhookResponse lastResponse) {
             super(message);
             this.url = url;
@@ -463,6 +517,19 @@ public interface AgentWebhookV1 {
             this.lastResponse = lastResponse;
         }
 
+        /**
+         * Use when the terminal failure was a non-retryable {@link java.io.IOException} or a
+         * retryable one hit after exhausting the retry budget — pass the exception as
+         * {@code cause}. Typically {@code lastResponse} is {@code null} in this case (the
+         * agent never received a complete HTTP reply), but callers may pass a partial response
+         * for diagnostics if one was captured before the exception.
+         *
+         * @param message       human-readable description shown via {@link #getMessage()}
+         * @param url           target URL the agent was trying to reach
+         * @param attemptCount  number of HTTP attempts actually made (1-based)
+         * @param lastResponse  final {@link WebhookResponse} if one was captured, else {@code null}
+         * @param cause         the network exception that triggered the terminal failure
+         */
         public WebhookDeliveryException(String message, String url, int attemptCount,
                                         WebhookResponse lastResponse, Throwable cause) {
             super(message, cause);
@@ -507,10 +574,25 @@ public interface AgentWebhookV1 {
         @Serial
         private static final long serialVersionUID = 1L;
 
+        /**
+         * Use when the deserialization failure has no underlying exception to chain — typically
+         * an invalid-argument condition such as a {@code null} type, {@code null} mapper, or
+         * {@code null} response body.
+         *
+         * @param message human-readable description shown via {@link #getMessage()}
+         */
         public WebhookResponseException(String message) {
             super(message);
         }
 
+        /**
+         * Use when deserialization failed because of an exception thrown by the underlying
+         * {@link ObjectMapper} (invalid JSON, type mismatch, Jackson configuration error).
+         * Preserves the cause for diagnostics.
+         *
+         * @param message human-readable description shown via {@link #getMessage()}
+         * @param cause   the Jackson exception that triggered the failure
+         */
         public WebhookResponseException(String message, Throwable cause) {
             super(message, cause);
         }

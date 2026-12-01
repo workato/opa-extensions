@@ -81,6 +81,18 @@ public class ConfigExtension {
     @Value("${greeting:unset}")
     private String greetingFromValue;
 
+    /**
+     * Returns the {@code greeting} and {@code username} values read through all four access paths
+     * side-by-side, plus the connection's SHA-256 {@code contentHash()} and an echo of the
+     * per-call {@code note} query parameter. Used as the worked example for the four paths —
+     * profile map vs. plain-field {@code @Value}; connection map vs. handler-method-parameter
+     * {@code @Value}. See the class Javadoc above for which path gets what.
+     *
+     * <p>Query parameters: {@code ?note=<optional-string>}. Response fields:
+     * {@code profileName}, {@code greetingFromProfileMap}, {@code greetingFromValue},
+     * {@code usernameFromConnectionMap}, {@code usernameFromValue}, {@code note},
+     * {@code connectionContentHash}.
+     */
     @GetMapping("/show")
     public Map<String, Object> show(
             // Handler-method parameter @Value — resolved per request, sees both profile and

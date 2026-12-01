@@ -166,21 +166,32 @@ ResponseEntity<Map<String, Object>> badRequest(IllegalArgumentException e) {
 See `TimerExtension.handleBadRequest` / `handleNotFound` and
 `ConfigExtension.badRequest` for working examples.
 
-### Resource lifecycle — `InitializingBean` + `DisposableBean`
+### Resource lifecycle — `DisposableBean` always; `InitializingBean` OR DCL-lazy for init
 
 If the extension creates executors, threads, HTTP clients, DB pools, or
-any resource with a `close()` / `shutdown()` method, MUST implement:
+any resource with a `close()` / `shutdown()` method, MUST implement
+**cleanup**:
 
-- `InitializingBean.afterPropertiesSet()` — build the resource after
-  `@Value` / `@Autowired` injection completes (constructor is too early).
 - `DisposableBean.destroy()` — `close()` / `shutdownNow()` /
-  `awaitTermination(2, TimeUnit.SECONDS)` the resource.
+  `awaitTermination(2, TimeUnit.SECONDS)` the resource. Non-negotiable:
+  leaked threads and sockets accumulate across extension reloads in the
+  agent JVM and surface as hard-to-diagnose production issues.
 
-Leaked threads and sockets accumulate across extension reloads in the
-agent JVM and surface as hard-to-diagnose production issues. Shared
-heavy resources additionally need safe lazy init — see the DCL template
-in `NtlmExtension.client()`. See `TimerExtension` for the scheduler-based
-case.
+For **initialization**, pick ONE of the two patterns depending on when
+the resource is needed:
+
+- **Eager — `InitializingBean.afterPropertiesSet()`** when every request
+  will use the resource and construction is cheap. Builds once after
+  `@Value` / `@Autowired` injection completes (constructor is too early
+  — `@Value` fields are still null). See `TimerExtension` for the
+  scheduler-based case.
+- **Lazy — double-checked-locked (DCL) with `volatile` field** when
+  construction is expensive, the resource is only needed on the request
+  path, and the first request is tolerant of a small warm-up latency.
+  See `NtlmExtension.client()` for the HTTP-client template.
+
+Both patterns pair with `DisposableBean.destroy()` for cleanup — the
+difference is only in WHEN the resource is created.
 
 ### SSRF mitigation — mandatory for URL-input extensions
 

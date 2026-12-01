@@ -200,6 +200,42 @@ public class NtlmExtension implements DisposableBean {
         return cached;
     }
 
+    /**
+     * Proxies a {@code GET} to the intranet URL carried in the {@code X-Workato-NTLM-url}
+     * header, authenticating with the NTLM credentials carried in {@code X-Workato-NTLM-auth}
+     * (format {@code user:pass@domain/workstation} — see {@link NtlmAuth#build(String)}).
+     *
+     * <p><b>Return / status contract.</b> The method deliberately returns {@code String}
+     * instead of {@code ResponseEntity} so the response body can be forwarded verbatim; HTTP
+     * status is set directly on {@code httpServletResponse}:
+     * <ul>
+     *   <li><b>200</b> — upstream answered 200; method returns the upstream response body.
+     *       This is the only path that returns a non-{@code null} value.</li>
+     *   <li><b>401</b> — {@link #HEADER_WORKATO_AUTH} missing or malformed
+     *       ({@link NtlmAuth#build(String)} returned a sentinel with {@code null}
+     *       username/password). Returns {@code null}.</li>
+     *   <li><b>400</b> — URL header rejected by {@link #parseHttpUri(String)} (null,
+     *       unparseable, non-http/https scheme, hostless, or carrying {@code userinfo}).
+     *       Returns {@code null}.</li>
+     *   <li><b>403</b> — target host not in the operator-supplied allow-list
+     *       ({@code ntlm.allowed-hosts}; see {@link #hostAllowed(String)}). Returns
+     *       {@code null}.</li>
+     *   <li><b>Upstream non-200 status</b> — forwarded verbatim; returns {@code null} (body
+     *       is intentionally dropped to limit the oracle a probing attacker gets).</li>
+     *   <li><b>Any exception during upstream call</b> — logged at ERROR; returns
+     *       {@code null} with the current response status (usually 200 if unchanged — the
+     *       caller sees an empty-body "success", callers should check body-emptiness).</li>
+     * </ul>
+     *
+     * <p><b>SSRF boundary.</b> The URL header is the SSRF attack surface. Four layers of
+     * mitigation run before the outbound {@code HttpGet} fires — see the "SSRF surface"
+     * section of the class Javadoc for the full defence model.
+     *
+     * <p><b>Credential safety.</b> {@code authHeader} is a plaintext password carrier. Do
+     * not log it, do not forward it to any sink other than
+     * {@link org.apache.http.auth.NTCredentials}. See the "Maintenance rules" section of
+     * the class Javadoc.
+     */
     @PostMapping("/request")
     public String request(@RequestHeader(HEADER_WORKATO_AUTH) String authHeader,
                           @RequestHeader(HEADER_WORKATO_URL) String urlHeader,
