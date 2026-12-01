@@ -22,8 +22,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * in the agent, so only one @Test method may run per JVM invocation.
  * Run one method at a time from the IDE.
  */
-@DisabledIf(value = "com.workato.agent.extension.demo.DeployedAgentDist#isRunningOnGitHub",
-        disabledReason = "Needs a locally deployed+activated agent at AGENT_DIST; skipped on CI.")
+@DisabledIf(value = DeployedAgentDist.IS_RUNNING_ON_GITHUB_METHOD,
+        disabledReason = DeployedAgentDist.DISABLED_ON_GITHUB_REASON)
 class NtlmExtensionDeployedTest {
 
     private LocalUpstreamServer upstream;
