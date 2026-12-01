@@ -34,11 +34,28 @@ sibling `README.md`.
 
 ## What this module is
 
-Four sample extensions (`security`, `ntlm`, `timer`, `config`) under
-`src/main/java/com/workato/agent/extension/demo/<name>/`, each with a
-companion Workato custom connector (Ruby) under `src/main/ruby/<name>/`.
-Exists both as an end-to-end exerciser (regressions in `-api` / `-test`
-surface as broken demo tests) and as the reference customer teams clone.
+Four sample extensions under `src/main/java/com/workato/agent/extension/demo/<name>/`,
+each with a companion Workato custom connector (Ruby) under
+`src/main/ruby/<name>/`. Exists both as an end-to-end exerciser (regressions
+in `-api` / `-test` surface as broken demo tests) and as the reference
+customer teams clone.
+
+Per-extension READMEs document the extension-specific surface (endpoints,
+YAML keys, headers) — the parent [`README.md`](README.md) and this file
+own everything cross-cutting:
+
+- [`security`](src/main/java/com/workato/agent/extension/demo/security/README.md) —
+  minimum-viable extension (one profile key, one `POST`, `/ping` health probe).
+- [`ntlm`](src/main/java/com/workato/agent/extension/demo/ntlm/README.md) —
+  `@Value` injection, DCL-lazy `HttpClient`, header-carried credentials,
+  SSRF-mitigated outbound `GET`.
+- [`timer`](src/main/java/com/workato/agent/extension/demo/timer/README.md) —
+  `AgentWebhookV1.send(...)` with retry policy, subscribe/unsubscribe SDK
+  contract, background scheduler with `DisposableBean` cleanup.
+- [`config`](src/main/java/com/workato/agent/extension/demo/config/README.md) —
+  profile vs. connection configuration surface, Map view vs. `@Value`,
+  `ConnectionProperties.contentHash()`, server-side `/check` for the
+  connector's `test:` lambda.
 
 ## Read before coding
 

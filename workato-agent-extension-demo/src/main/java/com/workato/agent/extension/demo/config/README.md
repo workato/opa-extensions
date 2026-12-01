@@ -96,21 +96,12 @@ button turns green; a 400 is surfaced back to the UI as a readable message.
 `@Value("${username:unset}")` on a handler-method parameter. So the extension
 demonstrates both read paths for the same connection field, one per endpoint.
 
-### Two-layer validation (why both client and server)
+### Two-layer validation — connector + server thresholds
 
-The connector and the extension check the same value against **different
-thresholds** on purpose:
-
-| Layer                            | Threshold     | Purpose                                                                                               |
-|----------------------------------|---------------|-------------------------------------------------------------------------------------------------------|
-| Client (`test:` in connector.rb) | `length > 5`  | Quick feedback: reject obviously-empty-ish values before an HTTP round trip.                          |
-| Server (`/check` in extension)   | `length > 10` | Authoritative rule. Workato Cloud forwards connection fields verbatim; the agent owns the real check. |
-
-The 6..10 "gap" is deliberate — it demonstrates the flow: a value that
-passes the client's quick check still has to clear the server, and if the
-server rejects it with HTTP 400 + `{"error": "..."}`, the connector's
-`after_error_response` block extracts the `error` field and bubbles it up
-to the UI so the recipe author sees the actual cause.
+Thresholds: connector's `test:` lambda rejects `length <= 5`; the server
+rejects `length <= 10`. The 6..10 gap is deliberate — a value that passes
+the client's quick check must still clear the server. Rationale for the
+split lives in the parent README's "Double validation" pattern.
 
 ## Configuration
 
