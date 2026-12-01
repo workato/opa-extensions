@@ -25,7 +25,7 @@ Extension mechanism is enabled by adding the `extensions` section to the config 
 
 ```yml
     server:
-      classpath: C:\\Program Files\\Workato Agent\\ext
+      classpath: C:\\Program Files\\Workato Agent\\lib_ext
     extensions:
       security:
         controllerClass: com.workato.agent.extension.demo.security.SecurityExtension
@@ -283,13 +283,13 @@ Useful standalone Gradle tasks:
 
 ## Installing the extension to OPA
 
-1. Add a new directory called `ext` under Workato agent install directory.
-2. Copy the extension JAR file to `ext` directory.
-3. Update the `config/config.yml` to add the `ext` file to class path.
+1. Add a new directory called `lib_ext` under Workato agent install directory.
+2. Copy the extension JAR file to `lib_ext` directory.
+3. Update the `config/config.yml` to add the `lib_ext` file to class path.
 
 ```yml
     server:
-      classpath: C:\\Program Files\\Workato Agent\\ext
+      classpath: C:\\Program Files\\Workato Agent\\lib_ext
 ```
 
 4. Update the `config/config.yml` to configure the new extension.
@@ -586,8 +586,8 @@ Build and drop it into the agent's extension directory:
 
 ```sh
 ./gradlew jar
-mkdir -p <AGENT_HOME>/ext
-cp build/libs/workato-agent-extension-demo-*.jar <AGENT_HOME>/ext/
+mkdir -p <AGENT_HOME>/lib_ext
+cp build/libs/workato-agent-extension-demo-*.jar <AGENT_HOME>/lib_ext/
 ```
 
 ##### 3. Configure the agent profiles
@@ -598,7 +598,7 @@ which extensions to mount. The profile names must match the Ruby
 
 ```yml
 server:
-  classpath: <AGENT_HOME>/ext
+  classpath: <AGENT_HOME>/lib_ext
 extensions:
   security:
     controllerClass: com.workato.agent.extension.demo.security.SecurityExtension

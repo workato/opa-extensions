@@ -4,10 +4,21 @@ Public Extension API for the Workato on-prem agent (OPA), the matching test
 harness, and a set of reference sample extensions — all in one multi-module
 Gradle workspace.
 
-An **extension** is a customer-authored Spring `@RestController` that the agent
-mounts behind the Workato tunnel at `/ext/{profile}/...`, so a Workato recipe
+An **extension** is a customer-authored Spring `@RestController` that the
+Workato on-prem agent exposes over the Workato tunnel, so a Workato recipe
 can call code that runs inside the customer's firewall while still looking
 like a normal Workato connector action from the recipe editor.
+
+## Contents
+
+- [Modules](#modules)
+- [Quick start — write an extension](#quick-start--write-an-extension) — eight-step walkthrough from Gradle dependency
+  to deployment
+- [Building](#building)
+    - [Dependency versions](#dependency-versions) — single-BOM policy, how to bump a library
+    - [Versioning and publishing](#versioning-and-publishing) — `version.suffix` lever, SNAPSHOT vs release, CI publish
+      job
+- [Repository layout](#repository-layout)
 
 ## Modules
 
@@ -60,7 +71,7 @@ login and token as the repo credentials.
    `<Name>ConnectorRspecTest` whose `@Test` calls
    `ConnectorRspecRunner.runAndAssertPasses()`. `./gradlew :<module>:test`
    then runs the Ruby suite as part of the regular Java test report.
-8. Package as a fat jar, drop it into `<agent>/ext/`, add an entry under
+8. Package as a fat jar, drop it into `<agent>/lib_ext/`, add an entry under
    `extensions:` in the agent's `config.yml`.
 
 Steps 3 – 7 are worked end-to-end — Java extension, `AgentExtensionHarness`,
