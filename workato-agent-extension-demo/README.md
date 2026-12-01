@@ -1,23 +1,54 @@
-OPA extension SDK allows customers, external developers/partners to connect to legacy on-prem systems using Java within
-the Workato Agent infrastructure.
+# OPA Extension SDK — Sample Extensions
 
-## Available extensions
+OPA extension SDK allows customers, external developers/partners to connect
+to legacy on-prem systems using Java within the Workato Agent
+infrastructure. This module ships four worked extensions, matching Workato
+custom connectors, JUnit + RSpec test suites, and the full
+development-and-debug workflow.
 
-Each extension is a standalone Java `@RestController` plus a companion Workato
-custom connector. Per-extension documentation (what it does, what Extension
-API features it demonstrates, HTTP endpoints, YAML keys it reads) lives next
-to its Java class — follow the links.
+## Contents
 
-| Extension                                                                         | What it demonstrates                                                                                                                                                                                                                                                                                 | HTTP surface                                                            |
-|-----------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------|
-| **[security](src/main/java/com/workato/agent/extension/demo/security/README.md)** | The minimum-viable extension — `@Inject AgentExtensionV1`, YAML read via `getProfileConfiguration()`, one `@PostMapping` endpoint.                                                                                                                                                                   | `POST /computeDigest`                                                   |
-| **[ntlm](src/main/java/com/workato/agent/extension/demo/ntlm/README.md)**         | `@Value("${…}")` property injection with defaults, lazy-init of a shared `HttpClient` (DCL pattern), `@RequestHeader`-driven inputs, forwarding upstream status via `HttpServletResponse`.                                                                                                           | `POST /request`                                                         |
-| **[timer](src/main/java/com/workato/agent/extension/demo/timer/README.md)**       | **`AgentWebhookV1.send(...)`** with per-profile retry policy, `webhook_subscribe` / `_unsubscribe` HTTP contract, Jackson records with `@JsonProperty`, background `ScheduledExecutorService` with `DisposableBean.destroy()` lifecycle.                                                             | `GET /webhook/health`, `POST /webhook/{subscribe,unsubscribe,fire_now}` |
-| **[config](src/main/java/com/workato/agent/extension/demo/config/README.md)**     | Configuration surface — same two values read four ways: profile Map vs. `@Value` plain field; connection Map vs. `@Value` handler-method parameter. Includes `ConnectionProperties.contentHash()` and a separate `/check` endpoint the `test:` lambda targets for server-side connection validation. | `GET /show`, `GET /check`                                               |
+**How extensions work**
 
-Add a new extension by cloning any of the three subdirectories under
-`src/main/java/com/workato/agent/extension/demo/` and following the six-step **Development
-workflow** below.
+- [Configuration](#configuration) — how the agent loads an extension from `config.yml`
+- [Using extension endpoints](#using-extension-endpoints) — URL shape your Workato connector targets
+- [Endpoint controller shape](#endpoint-controller-shape) — pointer to the API guide
+
+**Building a new extension**
+
+- [Development workflow](#development-workflow) — six steps end-to-end from Java extension to full Workato → OPA debug
+    - [Step 1 — Write the Java extension class](#step-1--write-the-java-extension-class)
+    - [Step 2 — Unit-test with `AgentExtensionHarness`](#step-2--unit-test-the-controller-with-agentextensionharness-no-opa)
+    - [Step 3 — Write the Ruby connector](#step-3--write-the-ruby-connector)
+    - [Step 4 — Spec the connector with the SDK](#step-4--spec-the-connector-with-the-workato-connector-sdk-no-opa)
+    - [Step 5 — Integration-test with `DeployedAgentLauncher`](#step-5--integration-test-against-a-real-opa-deployedagentlauncher)
+    - [Step 6 — Debug the full Workato → OPA chain](#step-6--debug-the-full-workato--opa-chain)
+- [Project setup: dependencies on the sibling modules](#project-setup-dependencies-on-the-sibling-modules)
+- [Building extension](#building-extension)
+
+**Testing**
+
+- [Java extension tests](#java-extension-tests) — `AgentExtensionHarness` DSL recap + troubleshooting
+- [Ruby custom-connector tests](#ruby-custom-connector-tests) — RSpec + VCR workflow
+    - [Running a spec from IntelliJ IDEA](#running-a-spec-from-intellij-idea)
+    - [Writing a new spec](#writing-a-new-spec)
+    - [Working with VCR cassettes](#working-with-vcr-cassettes) — hand-editing, re-recording against a live agent
+
+**Deployment**
+
+- [Installing the extension to OPA](#installing-the-extension-to-opa)
+- [Deploying the connector to Workato](#deploying-the-connector-to-workato)
+    - [Option 1 — Paste into the Workato UI](#option-1--paste-into-the-workato-ui)
+    - [Option 2 — Push from the CLI (`workato push`)](#option-2--push-from-the-cli-workato-push)
+- [Using an extension in a recipe](#using-an-extension-in-a-recipe)
+
+**Sample extensions in this module**
+
+- [Available extensions](#available-extensions) — the four reference extensions and what each demonstrates
+
+**Reference**
+
+- [References](#references) — Workato docs the project draws from
 
 ## Configuration
 
@@ -39,20 +70,18 @@ Classpath defines a set of folders/JAR files containing compiled extensions.
 
 ## Using extension endpoints
 
-Every endpoint is hosted inside the REST-compliant URL: `/ext/<endpointName>/<resource>` where `<endpointName>`
-corresponds to key defined in the configuration file and `<resource>` is an specific REST resource within the endpoint.
-
-Endpoint request handling logic is defined by Spring REST controller class, provided as `controllerClass` property. This
-controller class is registered inside an endpoint-specific Spring `WebApplicationContext` and allows retrieving
-configuration properties from the `config.yml` file.
+A Workato custom connector reaches your extension through the on-prem tunnel
+at `http://localhost/ext/<endpointName>/<resource>`, where `<endpointName>`
+is the key you declared under `extensions:` in `config.yml` and
+`<resource>` is the route defined by your controller's `@GetMapping` /
+`@PostMapping`. See the Ruby connectors under `src/main/ruby/<name>/` for
+worked examples of the client side.
 
 ## Endpoint controller shape
 
-Every extension is a Spring `@RestController` the agent mounts at
-`/ext/{profile}/...`. The authoritative API surface — allowed packages,
-injection points, lifecycle, and a worked example — is in
-[`../workato-agent-extension-api/README.md`](../workato-agent-extension-api/README.md),
-which the build regenerates from the Extension API JAR on every compile.
+Every extension is a Spring `@RestController`. The authoritative API surface
+— allowed packages, injection points, lifecycle, and a worked example — is
+in [`../workato-agent-extension-api/README.md`](../workato-agent-extension-api/README.md).
 
 For concrete examples of each pattern in use, open the per-extension READMEs
 linked in the **Available extensions** table above.
@@ -98,11 +127,11 @@ troubleshooting.
 Put the controller under `src/main/java/com/workato/agent/extension/demo/<name>/` along
 with a `README.md` next to it (what it does + which Extension API features it
 demonstrates — mirror the shape of the existing per-extension READMEs linked
-in **Available extensions**). It is a regular Spring `@RestController` the
-agent will mount at `/ext/<profile-name>/...`. Follow
-`../workato-agent-extension-api/README.md` for the exhaustive contract (allowed
-packages, injection points, lifecycle). Any existing extension listed in
-**Available extensions** is a working example.
+in **Available extensions**). It is a regular Spring `@RestController`;
+follow [`../workato-agent-extension-api/README.md`](../workato-agent-extension-api/README.md)
+for the exhaustive contract (allowed packages, injection points, lifecycle).
+Any existing extension listed in **Available extensions** is a working
+example.
 
 Make the controller methods throw only unchecked exceptions — this keeps
 their method references usable with the typed `DeployedAgentLauncher`
@@ -149,15 +178,22 @@ cassettes, re-recording against a live agent, cleanup before commit): see
 
 ### Step 5 — Integration-test against a real OPA (`DeployedAgentLauncher`)
 
-Add `<Name>DeployedTest` under `src/test/java/com/workato/agent/extension/demo/<name>/`.
-This is the first step that touches an actual agent on disk. The launcher
-loads the dist's own `agent-core` + `extension-api` via an isolated
-`URLClassLoader`, drops your extension class into it, writes a merged
-`config.yml`, and runs the agent in-process in the test JVM. Keep these
-tests `@Disabled` — they depend on per-machine state (deployed agent path,
-activated certs) and are run manually from the IDE.
+Add `<Name>ExtensionDeployedTest` under
+`src/test/java/com/workato/agent/extension/demo/<name>/`. This is the first
+step that touches an actual agent on disk. The launcher loads the dist's
+own `agent-core` + `extension-api` via an isolated `URLClassLoader`, drops
+your extension class into it, writes a merged `config.yml`, and runs the
+agent in-process in the test JVM.
 
-Two complementary modes, both are present in `*DeployedTest`:
+These tests depend on per-machine state (deployed agent path, activated
+certs), so they are gated with
+`@DisabledIf(value = DeployedAgentDist.IS_RUNNING_ON_GITHUB_METHOD,
+disabledReason = DeployedAgentDist.DISABLED_ON_GITHUB_REASON)` — they run
+locally against the dev's deployed agent but auto-skip on GitHub CI. Use
+the shared `DeployedAgentDist.AGENT_DIST` constant instead of inlining a
+per-test `Path`.
+
+Two complementary modes, both present in every `*ExtensionDeployedTest`:
 
 - **`openLocalAccess()` + direct HTTP** — opens a local port on the agent
   and calls the controller via `agent.httpPost(Controller::method, body)` /
@@ -441,8 +477,9 @@ under `src/test/resources/tape_library/`.
 
 Each Ruby connector suite is driven by a JUnit test in the matching Java
 package: `src/test/java/.../demo/<name>/<Name>ConnectorRspecTest.java`
-calls `ConnectorRspecRunner.runAndAssertPasses("<name>",
-"workato-agent-extension-demo")`, which forks `bundle exec rspec` in
+calls the zero-arg `ConnectorRspecRunner.runAndAssertPasses()`, which
+auto-detects the connector subdir from the test's package and the module
+marker from its code source, then forks `bundle exec rspec` in
 `src/test/ruby/<name>/` and streams stdout/stderr through to the Java test
 runner's console. There is no per-connector Gradle Exec task — the JUnit
 test *is* the Gradle hook.
@@ -963,6 +1000,36 @@ Do **not** hook this into `check` — it has external side effects.
   connector Ruby code is at fault; reproduce locally with
   `bundle exec rspec` first.
 
+## Using an extension in a recipe
+
+Each extension ships with a companion Workato custom connector under
+`src/main/ruby/<name>/connector.rb`. The connector is what the recipe talks
+to; the extension is what the connector talks to. For the per-connector
+contract (actions, triggers, connection fields), open the matching
+per-extension README linked in the **Available extensions** table below.
+
+To publish and wire up a connector in a Workato workspace, see
+**Deploying the connector to Workato** earlier in this document.
+
+## Available extensions
+
+Each extension is a standalone Java `@RestController` plus a companion Workato
+custom connector. Per-extension documentation (what it does, what Extension
+API features it demonstrates, HTTP endpoints, YAML keys it reads) lives next
+to its Java class — follow the links.
+
+| Extension                                                                         | What it demonstrates                                                                                                                                                                                                                                                                                 | HTTP surface                                                            |
+|-----------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------|
+| **[security](src/main/java/com/workato/agent/extension/demo/security/README.md)** | The minimum-viable extension — `@Inject AgentExtensionV1`, YAML read via `getProfileConfiguration()`, one `@PostMapping` endpoint.                                                                                                                                                                   | `POST /computeDigest`                                                   |
+| **[ntlm](src/main/java/com/workato/agent/extension/demo/ntlm/README.md)**         | `@Value("${…}")` property injection with defaults, lazy-init of a shared `HttpClient` (DCL pattern), `@RequestHeader`-driven inputs, forwarding upstream status via `HttpServletResponse`.                                                                                                           | `POST /request`                                                         |
+| **[timer](src/main/java/com/workato/agent/extension/demo/timer/README.md)**       | **`AgentWebhookV1.send(...)`** with per-profile retry policy, `webhook_subscribe` / `_unsubscribe` HTTP contract, Jackson records with `@JsonProperty`, background `ScheduledExecutorService` with `DisposableBean.destroy()` lifecycle.                                                             | `GET /webhook/health`, `POST /webhook/{subscribe,unsubscribe,fire_now}` |
+| **[config](src/main/java/com/workato/agent/extension/demo/config/README.md)**     | Configuration surface — same two values read four ways: profile Map vs. `@Value` plain field; connection Map vs. `@Value` handler-method parameter. Includes `ConnectionProperties.contentHash()` and a separate `/check` endpoint the `test:` lambda targets for server-side connection validation. | `GET /show`, `GET /check`                                               |
+
+Clone any of these four subdirectories under
+`src/main/java/com/workato/agent/extension/demo/` as the starting point for
+a new extension, then follow the six-step **Development workflow** at the
+top of this document.
+
 ## References
 
 Workato documentation used while building and testing this project. Prefer
@@ -1003,14 +1070,3 @@ surrounding Workato tooling.
 
 - [Custom connectors API](https://docs.workato.com/workato-api/custom_connectors.html) — if you prefer to publish via
   HTTP instead of `workato push`.
-
-## Using an extension in a recipe
-
-Each extension ships with a companion Workato custom connector under
-`src/main/ruby/<name>/connector.rb`. The connector is what the recipe talks
-to; the extension is what the connector talks to. For the per-connector
-contract (actions, triggers, connection fields), open the matching
-per-extension README linked in the **Available extensions** table above.
-
-To publish and wire up a connector in a Workato workspace, see
-**Deploying the connector to Workato** earlier in this document.
