@@ -1,12 +1,5 @@
 # Extension Test Harness
 
-> **Workspace note.** This module was moved out of the OPA repo
-> (`~/Projects/opa/modules/extension-test/`) into the standalone
-> `opa-extensions` workspace. Cross-references below to `modules/agent-core/…`
-> or `modules/agent-launcher/…` point into the OPA repo (`~/Projects/opa/`),
-> which consumes this module as a published artifact (published to GitHub
-> Packages — see root `CLAUDE.md`).
-
 Test-time module shipping two complementary tools for agent extensions:
 
 - **`AgentExtensionHarness`** — in-memory `MockMvc`-based harness that mirrors
@@ -32,10 +25,11 @@ Customers writing an extension have two unsatisfactory options without this
 module:
 
 1. **Full agent boot** — the pattern the agent's own tests use
-   (`modules/agent-launcher/src/test/java/com/workato/agent/extension/*IntegrationTest.java`).
-   Requires `agent-core`, `agent-launcher`, a real `Application` context, Jetty
-   on a free port, and the full agent dep closure. Fine for maintainers; absurd
-   for a customer who just wants to test their 300-line extension.
+   (`modules/agent-launcher/src/test/java/com/workato/agent/extension/*IntegrationTest.java`
+   in the OPA repo). Requires `agent-core`, `agent-launcher`, a real
+   `Application` context, Jetty on a free port, and the full agent dep
+   closure. Fine for maintainers; absurd for a customer who just wants to
+   test their 300-line extension.
 2. **Hand-rolled fakes** — customer implements `AgentExtensionV1` themselves,
    wires up Spring MVC manually, duplicates `EndpointPropertySource` semantics
    by guesswork. Fragile, drifts from production, and silently miscovers edge
@@ -529,7 +523,8 @@ class-level (static field).
 Any change to `AgentWebhookV1Impl` (production, agent-core) that observably alters behaviour
 — new retry trigger, different exhaustion semantics, response truncation off-by-one, headers
 contract — must be mirrored in `FakeAgentWebhookV1`. The invariant is kept executable by
-`WebhookApiProductionParityTest` in `modules/agent-launcher/src/test/java/.../extension/`:
+`WebhookApiProductionParityTest` in
+`modules/agent-launcher/src/test/java/.../extension/` of the OPA repo:
 one parametrised test that runs each scenario against both impls and asserts identical
 observables. A silent drift between the two is a CI failure, not a subtle production bug.
 
@@ -680,14 +675,8 @@ new URLClassLoader(composite, ClassLoader.getPlatformClassLoader());
 `path` must point at a deployed agent root: jars from `path/lib/` +
 `path/lib_ext/`, activation certs and the base `config.yml` from
 `path/conf/`. Absent `path/lib/` → `IllegalStateException` at factory time.
-
-This workspace publishes `-api` and `-test` as libraries consumed by the
-agent as compiled artifacts — there is no `agent-launcher` source sitting
-next to extension-test. An earlier revision shipped a "local-build fallback"
-that walked up from CWD looking for `modules/agent-launcher/build/install/*`;
-it was a vestige from when extension-test lived inside the OPA repo and had
-nowhere to resolve to in the new layout. Dropped — `path` is now the only
-way in.
+`path` is the only way in — there is no local-build fallback or env-var
+lookup.
 
 #### 4. Absolute cert-path injection via `--key` / `--pem` / `--key-id` / `--workato-properties`
 
@@ -924,7 +913,7 @@ public final class ConnectorRspecRunner {
 ## Layout
 
 ```
-modules/extension-test/
+workato-agent-extension-test/
     build.gradle                                             (minimal deps, see table above)
     CLAUDE.md                                                (this file)
     README.md                                                (customer-facing)
