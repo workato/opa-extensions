@@ -6,6 +6,30 @@
 
 Official product docs: <https://docs.workato.com/en/on-prem/agents/extension>
 
+## Contents
+
+- [What is an agent extension?](#what-is-an-agent-extension)
+- [Quick start](#quick-start) — four-step walkthrough: add dependency → write controller → declare in `config.yml` →
+  deploy
+- [Testing](#testing) — pointers to the in-memory harness, real-agent launcher, and Ruby connector loop
+- [API Reference](#api-reference)
+    - [`AgentExtensionV1`](#agentextensionv1--the-autowired-bean) — the autowired entry point
+    - [`AgentExtensionContextV1`](#agentextensioncontextv1--your-endpoints-view-of-the-agent) — profile name,
+      configuration, connection
+    - [`AgentConfiguration`](#agentextensioncontextv1agentconfiguration--map-view-of-a-yaml-section) — map view of the
+      YAML section
+    - [`ConnectionProperties`](#agentextensioncontextv1connectionproperties--map-view-of-the-connection-payload) — map
+      view of the connection payload + `contentHash()`
+    - [`AgentWebhookV1`](#agentwebhookv1--outbound-http-transport) — outbound HTTP, retry policy, subscribe/unsubscribe
+      pattern
+    - [`AgentToolsV1`](#agenttoolsv1--agent-provided-utilities) — shared Jackson `ObjectMapper`
+- [Property injection with `@Value`](#property-injection-with-value) — field vs. handler-param matrix, collision rule,
+  idioms
+- [Migrating from the legacy API](#migrating-from-the-legacy-api) — `DefaultExtensionEndpoint` / `ExtensionEndpoint`
+  mapping
+- [Troubleshooting](#troubleshooting)
+- [Versioning](#versioning)
+
 ## What is an agent extension?
 
 An extension is a Java JAR dropped into the agent's `lib_ext/` directory. It
@@ -27,7 +51,7 @@ Gradle:
 
 ```gradle
 dependencies {
-    compileOnly("com.workato.build:extension-api")  // use the matching agent version
+    compileOnly("com.workato.agent:workato-agent-extension-api:<version>")  // use the matching agent version
 }
 ```
 
@@ -94,6 +118,20 @@ Requests from Workato arrive at `POST /ext/my-extension/my-operation`.
 > startup and does **not** change — prefer `@Value` for keys that may be edited
 > at runtime.
 
+## Testing
+
+Testing patterns for extensions — the in-memory `AgentExtensionHarness`
+(fast, no agent required, covers Spring wiring + `@Value` + routing + the
+webhook fake) and the real-agent `DeployedAgentLauncher` (classloader
+isolation, Jetty binding, gateway mTLS, live IDE debugging through the
+Workato → OPA → extension chain), plus the Workato Ruby connector test
+loop (RSpec + VCR driven from a JUnit bridge) — are covered end-to-end in
+[`../workato-agent-extension-demo/README.md`](../workato-agent-extension-demo/README.md),
+with worked examples under
+[`../workato-agent-extension-demo/`](../workato-agent-extension-demo/)
+you can clone from. The API reference for the harness itself lives in
+[`../workato-agent-extension-test/README.md`](../workato-agent-extension-test/README.md).
+
 ## API Reference
 
 Every type lives in `com.workato.agent.extension.api`.
@@ -148,6 +186,102 @@ and the collision rule.
 > isolation on its own: an extension controller still shares a Spring parent
 > context with agent internals and can reach other beans by autowiring.)
 
+### `AgentExtensionContextV1.AgentConfiguration` — map view of a YAML section
+
+Nested on `AgentExtensionContextV1`, so one `AgentExtensionContextV1` import is enough — the
+configuration type comes with it.
+
+```java
+public interface AgentExtensionContextV1 {
+    // ...
+    interface AgentConfiguration extends Map<String, Object> {
+    }
+}
+```
+
+Deliberately a bare `Map<String, Object>` extension. Use the standard JDK map
+API: `cfg.get("key")`, `cfg.containsKey(...)`, iteration, streams. YAML nested
+sections arrive as nested `Map` values; YAML lists arrive as `List` values.
+
+Individual leaf values are also reachable via Spring `@Value("${key}")` on
+your controller fields or handler-method parameters — often more ergonomic
+than pulling the map. The full visibility matrix (field vs. handler
+parameter, plain vs. `Supplier<T>`) is covered in
+[Property injection with `@Value`](#property-injection-with-value) below.
+
+> The instance you receive is an **unmodifiable view backed by a defensive copy**
+> — any `put` / `remove` / `clear` / `putAll` throws
+> `UnsupportedOperationException`, and the agent's internal state is unaffected.
+> Treat it as read-only.
+
+### `AgentExtensionContextV1.ConnectionProperties` — map view of the connection payload
+
+Also nested on `AgentExtensionContextV1`; obtained via
+`agent.getContext().getConnectionProperties()`.
+
+```java
+public interface AgentExtensionContextV1 {
+    // ...
+    interface ConnectionProperties extends Map<String, Object> {
+        String contentHash();
+    }
+}
+```
+
+Same `Map<String, Object>` surface as `AgentConfiguration`, same unmodifiable
+guarantees (`put` / `remove` / `clear` / `putAll` / `entrySet().iterator().remove()` /
+`Entry.setValue(...)` all throw `UnsupportedOperationException`).
+
+Entries are also reachable via `@Value("${key}")` — with site-specific
+visibility rules (plain fields see profile only; `Supplier<T>` fields and
+handler-method parameters see both profile and connection). The full matrix,
+the profile-wins collision rule, and worked idioms live in
+[Property injection with `@Value`](#property-injection-with-value) below.
+
+The one addition over `AgentConfiguration` is `contentHash()`:
+
+- **Algorithm.** SHA-256 over a canonical form of the entries, lowercase hex,
+  64 characters long. The canonical form is `key=value\n` lines sorted
+  lexicographically by key, with values coerced through `String.valueOf(...)`.
+- **Stability.** Identical content produces identical hashes across JVM
+  instances and process restarts — safe to persist or share across processes.
+- **Typical use.** Cache key for state the extension derives from the current
+  connection payload (`"state-" + profile + "-" + hash`), so the cache
+  invalidates automatically when the connection payload changes.
+
+An empty connection map still has a well-defined hash — it is the SHA-256 of
+the empty canonical form, not `null` and not a sentinel.
+
+#### Payload shape
+
+The connection payload arrives as JSON. The agent flattens nested objects into
+dot-joined paths before `getConnectionProperties()` sees them — each leaf
+becomes a single flat map entry that `@Value("${path}")` can resolve directly:
+
+| Incoming JSON                    | Flat key in the map | Value |
+|----------------------------------|---------------------|-------|
+| `{"token":"T"}`                  | `token`             | `"T"` |
+| `{"auth":{"token":"T"}}`         | `auth.token`        | `"T"` |
+| `{"db":{"creds":{"user":"u"}}}`  | `db.creds.user`     | `"u"` |
+| `{"a.b.c":"L"}` *(literal dots)* | `a.b.c`             | `"L"` |
+
+Literal dots in a JSON property name are preserved verbatim, so
+`{"a.b":1}` and `{"a":{"b":1}}` collapse to the same flat key `a.b`. Lists and
+scalars are leaves — they land under the current path as-is (a `List<?>`
+survives as a `List<?>`). Intermediate parent keys are never added; only leaf
+values appear in the map.
+
+#### Absent and malformed payloads
+
+- **Absent.** When the current request carries no connection payload,
+  `getConnectionProperties()` returns an empty map (never `null`), and
+  `contentHash()` returns the SHA-256 of the empty canonical form.
+- **Malformed.** A payload that cannot be decoded (invalid base64, non-JSON
+  body) is rejected by the agent with HTTP `400 Bad Request` before the
+  extension handler runs — a malformed payload is a sender bug, and the agent
+  refuses to run the handler with a silently-empty map that would produce the
+  wrong result.
+
 ### `AgentWebhookV1` — outbound HTTP transport
 
 Obtained via `agent.webhook()`. A thin wrapper over `POST` with automatic retry and
@@ -184,7 +318,7 @@ agent.
 webhook().
 
 wakeup("https://recipe/trigger",
-       Map.of("X-Request-ID", "req-1"));
+       Map.of("X-Request-ID", List.of("req-1")));
 ```
 
 **Response & deserialization.** Every call returns a `WebhookResponse`:
@@ -239,6 +373,49 @@ Everything is optional — a profile without a `webhook:` section still gets sen
 (5 attempts, 1s → 2s → 4s → 8s backoff, no jitter, 30s timeout, 1 MB response cap). Invalid
 values (`retries: -1`, `multiplier: 0.5`) log a WARN and fall back to the default **for that
 specific key** — a typo must not keep the extension from loading.
+
+**Introspection — `getDefaultRetryPolicy()`.** The policy assembled from the YAML
+`webhook:` section (falling back to `RetryPolicy.DEFAULTS` for missing keys) is reachable
+programmatically; useful when you want to derive a per-call policy from the profile default
+instead of starting from scratch:
+
+```java
+RetryPolicy profileDefault = agent.webhook().getDefaultRetryPolicy();
+```
+
+The returned instance is immutable and safe to cache.
+
+**Per-call policy customisation — `RetryPolicy` withers.** `RetryPolicy` is a record with
+eight wither-style helpers; each returns a new instance with one field changed. Chain them to
+build a custom policy inline, or derive from `getDefaultRetryPolicy()` / `RetryPolicy.DEFAULTS`:
+
+| Wither                                             | Field changed                                   |
+|----------------------------------------------------|-------------------------------------------------|
+| `withAttempts(int n)`                              | `maxAttempts`                                   |
+| `withInitialDelay(Duration d)`                     | `initialDelay`                                  |
+| `withMultiplier(double factor)`                    | backoff `multiplier` (must be finite, ≥ 1.0)    |
+| `withMaxDelay(Duration cap)`                       | `maxDelay` (ceiling on backoff)                 |
+| `withJitter(double factor)`                        | `jitterFactor` (must be in `[0.0, 1.0]`)        |
+| `withTimeout(Duration t)`                          | per-attempt `requestTimeout` (must be positive) |
+| `withRetryableStatusCode(IntPredicate p)`          | which HTTP statuses trigger a retry             |
+| `withRetryableException(Predicate<IOException> p)` | which network exceptions trigger a retry        |
+
+```java
+RetryPolicy tight = agent.webhook().getDefaultRetryPolicy()
+        .withAttempts(3)
+        .withTimeout(Duration.ofSeconds(5))
+        .withJitter(0.1);
+agent.
+
+webhook().
+
+send(url, payload, tight);
+```
+
+The canonical constructor validates all fields (`maxAttempts >= 1`, non-negative durations,
+finite `multiplier >= 1.0`, `jitterFactor` in `[0, 1]`, positive timeout, non-null predicates)
+and throws `IllegalArgumentException` on nonsense values — the same checks apply to every
+wither.
 
 #### subscribe/unsubscribe pattern
 
@@ -367,89 +544,6 @@ public interface AgentToolsV1 {
 
 The returned instance is a reference, not a copy. Jackson stays `compileOnly` in
 `extension-api`; extensions must **not** shade `tools.jackson.*` into their JARs.
-
-### `AgentExtensionContextV1.AgentConfiguration` — map view of a YAML section
-
-Nested on `AgentExtensionContextV1`, so one `AgentExtensionContextV1` import is enough — the
-configuration type comes with it.
-
-```java
-public interface AgentExtensionContextV1 {
-    // ...
-    interface AgentConfiguration extends Map<String, Object> {
-    }
-}
-```
-
-Deliberately a bare `Map<String, Object>` extension. Use the standard JDK map
-API: `cfg.get("key")`, `cfg.containsKey(...)`, iteration, streams. YAML nested
-sections arrive as nested `Map` values; YAML lists arrive as `List` values.
-
-> The instance you receive is an **unmodifiable view backed by a defensive copy**
-> — any `put` / `remove` / `clear` / `putAll` throws
-> `UnsupportedOperationException`, and the agent's internal state is unaffected.
-> Treat it as read-only.
-
-### `AgentExtensionContextV1.ConnectionProperties` — map view of the connection payload
-
-Also nested on `AgentExtensionContextV1`; obtained via
-`agent.getContext().getConnectionProperties()`.
-
-```java
-public interface AgentExtensionContextV1 {
-    // ...
-    interface ConnectionProperties extends Map<String, Object> {
-        String contentHash();
-    }
-}
-```
-
-Same `Map<String, Object>` surface as `AgentConfiguration`, same unmodifiable
-guarantees (`put` / `remove` / `clear` / `putAll` / `entrySet().iterator().remove()` /
-`Entry.setValue(...)` all throw `UnsupportedOperationException`). The one
-addition is `contentHash()`:
-
-- **Algorithm.** SHA-256 over a canonical form of the entries, lowercase hex,
-  64 characters long. The canonical form is `key=value\n` lines sorted
-  lexicographically by key, with values coerced through `String.valueOf(...)`.
-- **Stability.** Identical content produces identical hashes across JVM
-  instances and process restarts — safe to persist or share across processes.
-- **Typical use.** Cache key for state the extension derives from the current
-  connection payload (`"state-" + profile + "-" + hash`), so the cache
-  invalidates automatically when the connection payload changes.
-
-An empty connection map still has a well-defined hash — it is the SHA-256 of
-the empty canonical form, not `null` and not a sentinel.
-
-#### Payload shape
-
-The connection payload arrives as JSON. The agent flattens nested objects into
-dot-joined paths before `getConnectionProperties()` sees them — each leaf
-becomes a single flat map entry that `@Value("${path}")` can resolve directly:
-
-| Incoming JSON                       | Flat key in the map | Value          |
-|-------------------------------------|---------------------|----------------|
-| `{"token":"T"}`                     | `token`             | `"T"`          |
-| `{"auth":{"token":"T"}}`            | `auth.token`        | `"T"`          |
-| `{"db":{"creds":{"user":"u"}}}`     | `db.creds.user`     | `"u"`          |
-| `{"a.b.c":"L"}` *(literal dots)*    | `a.b.c`             | `"L"`          |
-
-Literal dots in a JSON property name are preserved verbatim, so
-`{"a.b":1}` and `{"a":{"b":1}}` collapse to the same flat key `a.b`. Lists and
-scalars are leaves — they land under the current path as-is (a `List<?>`
-survives as a `List<?>`). Intermediate parent keys are never added; only leaf
-values appear in the map.
-
-#### Absent and malformed payloads
-
-- **Absent.** When the current request carries no connection payload,
-  `getConnectionProperties()` returns an empty map (never `null`), and
-  `contentHash()` returns the SHA-256 of the empty canonical form.
-- **Malformed.** A payload that cannot be decoded (invalid base64, non-JSON
-  body) is rejected by the agent with HTTP `400 Bad Request` before the
-  extension handler runs — a malformed payload is a sender bug, and the agent
-  refuses to run the handler with a silently-empty map that would produce the
-  wrong result.
 
 ## Property injection with `@Value`
 

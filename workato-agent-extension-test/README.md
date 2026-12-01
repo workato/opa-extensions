@@ -54,8 +54,8 @@ these are the cases `DeployedAgentLauncher` exists for.
 
 ```gradle
 dependencies {
-    compileOnly("com.workato.build:extension-api")       // production API
-    testImplementation("com.workato.build:extension-test") // this module
+    compileOnly("com.workato.agent:workato-agent-extension-api:<version>")       // production API
+    testImplementation("com.workato.agent:workato-agent-extension-test:<version>") // this module
 }
 ```
 
@@ -122,9 +122,7 @@ For methods with `@PathVariable`, pass the values positionally:
 
 ```java
 // controller: @GetMapping("/items/{id}") Item get(@PathVariable String id, ...)
-mockMvc().
-
-perform(agent.request(MyController::get, 42));
+agent.mockMvc().perform(agent.request(MyController::get, 42));
 // → GET /ext/my-profile/items/42
 ```
 
@@ -133,15 +131,9 @@ by the resolver — supply only path-variable values via `pathVars`. Body /
 headers go through the returned builder in the usual way:
 
 ```java
-mockMvc().
-
-perform(agent.request(MyController::submit)
-        .
-
-contentType(MediaType.APPLICATION_JSON)
-        .
-
-content("""{"x":1}"""));
+agent.mockMvc().perform(agent.request(MyController::submit)
+        .contentType(MediaType.APPLICATION_JSON)
+        .content("""{"x":1}"""));
 ```
 
 **Limits of the method-reference form.** Falls back to `agent.urlFor("/op")` /
@@ -196,12 +188,8 @@ instead:
 
 ```java
 MyController ctrl = new MyController(mockHttpClient);
-ctrl.someField =...;
-        AgentExtensionHarness.
-
-extension("my-profile").
-
-controller(ctrl);
+ctrl.someField = ...;
+AgentExtensionHarness.extension("my-profile").controller(ctrl);
 ```
 
 In that case Spring does *not* autowire the instance — only the
@@ -405,12 +393,8 @@ connections:
 
 ```java
 AgentExtensionHarness.extension("my-profile")
-        .
-
-yaml("extensions/my-profile.yml")            // profile section
-        .
-
-connectionYaml("extensions/my-profile.yml")  // connection section (same file, different top-level key)
+        .yaml("extensions/my-profile.yml")            // profile section
+        .connectionYaml("extensions/my-profile.yml"); // connection section (same file, different top-level key)
 ```
 
 The harness also exposes `agent.connectionProperties()` as a shortcut for
@@ -501,9 +485,7 @@ order are preserved exactly as production produces them.
 Tune the policy per-test by passing a `RetryPolicy` to the overload:
 
 ```java
-agent.webhook().
-
-setDefaultRetryPolicy(RetryPolicy.DEFAULTS.withAttempts(3));
+agent.webhook().setDefaultRetryPolicy(RetryPolicy.DEFAULTS.withAttempts(3));
 // or override per-call via send(url, body, policy)
 ```
 
@@ -844,19 +826,11 @@ extensions:
 ```
 
 ```java
-DeployedAgentLauncher.create("my-profile",DIST)
-        .
-
-yaml("extensions/my-profile.yml")              // baseline from YAML
-        .
-
-property("greeting","overridden-for-test")    // single-key override
-        .
-
-openLocalAccess()
-        .
-
-start();
+DeployedAgentLauncher.create("my-profile", DIST)
+        .yaml("extensions/my-profile.yml")              // baseline from YAML
+        .property("greeting", "overridden-for-test")    // single-key override
+        .openLocalAccess()
+        .start();
 ```
 
 All four profile-populating methods merge rather than replace: `yaml(...)`,
@@ -870,22 +844,12 @@ agent's `conf/config.yml` already declares other extension profiles, you can
 tweak individual keys without rewriting them wholesale:
 
 ```java
-DeployedAgentLauncher.create("my-profile",DIST)
-        .
-
-controllerClass(MyController .class)
-        .
-
-extensionProperty("other-profile","api.endpoint","https://test")
-        .
-
-extensionProperties("other-profile",Map.of("timeout-ms", 1000))
-        .
-
-openLocalAccess()
-        .
-
-start();
+DeployedAgentLauncher.create("my-profile", DIST)
+        .controllerClass(MyController.class)
+        .extensionProperty("other-profile", "api.endpoint", "https://test")
+        .extensionProperties("other-profile", Map.of("timeout-ms", 1000))
+        .openLocalAccess()
+        .start();
 ```
 
 `extensionProperty` / `extensionProperties` take the foreign profile name as
