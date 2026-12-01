@@ -37,6 +37,22 @@ public class SecurityExtension {
         return Map.of("ok", true);
     }
 
+    /**
+     * Compute the SHA-256 digest of the concatenation {@code signing-secret || payload}, where
+     * the secret comes from the extension's YAML section ({@code signing-secret:} key) and the
+     * payload is the request body's {@code "payload"} field.
+     *
+     * <p>Request body: {@code {"payload": "<string>"}}. Response on success:
+     * {@code {"signature": "<64-char lowercase hex>"}}.
+     *
+     * @throws IllegalArgumentException when {@code payload} is missing or not a string — surfaces
+     *                                  as HTTP 400 with {@code {"error": "<message>"}} via
+     *                                  {@link #badRequest(IllegalArgumentException)}.
+     * @throws IllegalStateException    when the {@code signing-secret:} key is missing from the
+     *                                  profile YAML (operator misconfiguration) or when the
+     *                                  SHA-256 algorithm is unavailable in the current JVM
+     *                                  (impossible on a spec-compliant JRE).
+     */
     @PostMapping("/computeDigest")
     public Map<String, Object> computeDigest(@RequestBody Map<String, Object> body) {
         String profile = agent.getContext().getProfileName();
@@ -76,6 +92,11 @@ public class SecurityExtension {
         return Collections.singletonMap("signature", Hex.encodeHexString(result));
     }
 
+    /**
+     * Shapes every {@link IllegalArgumentException} thrown from this controller into the
+     * {@code {"error": "<message>"}} JSON contract the Ruby connector's
+     * {@code after_error_response} lambda parses. Returns HTTP 400.
+     */
     @ExceptionHandler(IllegalArgumentException.class)
     ResponseEntity<Map<String, Object>> badRequest(IllegalArgumentException e) {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
