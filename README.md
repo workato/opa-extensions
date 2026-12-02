@@ -12,6 +12,7 @@ like a normal Workato connector action from the recipe editor.
 ## Contents
 
 - [Modules](#modules)
+- [Architecture](#architecture) — module dependencies, deployment targets, runtime call chain
 - [Quick start — write an extension](#quick-start--write-an-extension) — eight-step walkthrough from Gradle dependency
   to deployment
 - [Building](#building)
@@ -42,6 +43,88 @@ Consuming the artifacts requires a GitHub personal access token with the
 for public reads. Point Gradle/Maven at
 `https://maven.pkg.github.com/workato/opa-extensions` with your GitHub
 login and token as the repo credentials.
+
+## Architecture
+
+### Modules, dependencies, deployment
+
+The three modules in this repo (green) sit between two external systems that
+are **not** built here: OPA (the on-prem agent, shipped as a separate binary
+customers install inside their firewall) and the Workato monolith (SaaS —
+hosts recipes and runs Ruby custom connectors).
+
+```mermaid
+flowchart TB
+    subgraph ws["opa-extensions workspace (this repo)"]
+        direction LR
+        api["<b>-api</b><br/>public contract:<br/>AgentExtensionV1, context, webhooks"]
+        test["<b>-test</b><br/>MockMvc harness +<br/>DeployedAgentLauncher"]
+        demo["<b>-demo</b><br/>reference extensions +<br/>Ruby custom connectors"]
+    end
+
+    agent["<b>OPA</b><br/>on-prem agent<br/>(separate binary, in customer's firewall)"]
+    monolith["<b>Workato monolith</b><br/>SaaS: recipes + custom-connector runtime"]
+
+    test -- "api project(':-api')" --> api
+    demo -- "compileOnly project(':-api')" --> api
+    demo -- "testImplementation project(':-test')" --> test
+
+    agent -. "implements at runtime<br/>(ships -api JAR in dist)" .-> api
+    test -. "emulates -api in-process<br/>(MockMvc)" .-> api
+
+    demo == "Java fat jar<br/>→ agent's lib_ext/" ==> agent
+    demo == "Ruby connector<br/>→ installed as custom connector" ==> monolith
+    test == "starts in-process<br/>for DeployedAgentLauncher tests" ==> agent
+    monolith <== "Workato tunnel" ==> agent
+
+    classDef repo fill:#d4edda,stroke:#28a745,color:#000
+    classDef external fill:#e2e3e5,stroke:#6c757d,color:#000
+    class api,test,demo repo
+    class agent,monolith external
+```
+
+Legend: solid arrows = Gradle compile-time dependencies; dotted = runtime
+API implementation; thick = deployment / process-boundary interaction.
+
+### Runtime call chain — recipe to extension
+
+A Workato recipe step invokes a custom connector action; the connector
+tunnels through OPA; OPA dispatches to the customer's `@RestController`;
+the controller reads its own YAML config and the per-call connection values
+via `AgentExtensionV1`.
+
+```mermaid
+flowchart LR
+    recipe["<b>Workato recipe</b><br/>(monolith)"]
+    conn["<b>Custom connector</b><br/>(Ruby, from -demo)<br/>defines connection schema +<br/>action input/output"]
+    opa["<b>OPA router</b>"]
+    ext["<b>@RestController extension</b><br/>(from -demo fat jar,<br/>loaded from lib_ext/)"]
+    svc["<b>AgentExtensionV1</b><br/>(provided by agent, contract from -api):<br/>• extension YAML config<br/>• connection values (set in monolith UI)<br/>• webhook publisher"]
+
+    recipe -->|"step: call connector action"| conn
+    conn -->|"HTTPS over Workato tunnel"| opa
+    opa -->|"routes by extension name"| ext
+    ext <-->|"inject &amp; query"| svc
+
+    classDef mono fill:#e7f3ff,stroke:#0366d6,color:#000
+    classDef agentNode fill:#fff3cd,stroke:#f0ad4e,color:#000
+    classDef extNode fill:#d4edda,stroke:#28a745,color:#000
+    class recipe,conn mono
+    class opa,svc agentNode
+    class ext extNode
+```
+
+Key split of responsibilities between the two sides of the tunnel:
+
+- **Connection schema** (field names, types, OAuth flow, secret fields) is
+  declared in the Ruby connector — it is what the end user sees in the
+  Workato connection-setup UI.
+- **Connection values** (what the user typed in) live in the monolith but
+  are forwarded on every call so the extension can read them through
+  `AgentExtensionV1`.
+- **Extension YAML config** is static per-deployment configuration living
+  in the agent's `config.yml` under `extensions:` — also exposed through
+  `AgentExtensionV1`.
 
 ## Quick start — write an extension
 
