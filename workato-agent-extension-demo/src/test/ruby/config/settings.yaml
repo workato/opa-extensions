@@ -1,0 +1,7 @@
+# TEST FIXTURE — demo values only. The ConfigExtension profile name must match
+# the extensions.config section in the agent's config.yml. `username` is the
+# per-connection value Workato Cloud would normally forward to the agent via
+# the X-Workato-Connection-Properties header; in the VCR-driven spec no real
+# agent is contacted, so the cassettes hard-code the response verbatim.
+profile: config
+username: Victor

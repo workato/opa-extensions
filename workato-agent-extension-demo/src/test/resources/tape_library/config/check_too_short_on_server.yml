@@ -1,0 +1,22 @@
+---
+http_interactions:
+  - request:
+      method: get
+      uri: http://localhost/ext/config/check
+      body:
+        encoding: UTF-8
+        string: ''
+      headers: { }
+    response:
+      status:
+        code: 400
+        message: Bad Request
+      headers:
+        Content-Type:
+          - application/json
+      body:
+        encoding: UTF-8
+        string: '{"error":"Username must be longer than 10 characters (got 7)"}'
+      http_version: '1.1'
+    recorded_at: Thu, 15 Oct 2026 10:00:00 GMT
+recorded_with: VCR 6.3.1
