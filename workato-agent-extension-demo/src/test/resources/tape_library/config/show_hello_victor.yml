@@ -1,0 +1,22 @@
+---
+http_interactions:
+  - request:
+      method: get
+      uri: http://localhost/ext/config/show?note=hello%20from%20the%20recipe
+      body:
+        encoding: UTF-8
+        string: ''
+      headers: { }
+    response:
+      status:
+        code: 200
+        message: OK
+      headers:
+        Content-Type:
+          - application/json
+      body:
+        encoding: UTF-8
+        string: '{"profileName":"config","greetingFromProfileMap":"Hello","greetingFromValue":"Hello","usernameFromConnectionMap":"Victor","usernameFromValue":"Victor","note":"hello from the recipe","connectionContentHash":"c3abf6d63d48a4f2b61f2f8d7c7a3b5dbb8d6cdf7d54ac49f2a5ffbd5bb3b3bb"}'
+      http_version: '1.1'
+    recorded_at: Thu, 15 Oct 2026 10:00:00 GMT
+recorded_with: VCR 6.3.1

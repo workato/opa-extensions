@@ -1,0 +1,4 @@
+extensions:
+  config:
+    controller: com.workato.agent.extension.demo.config.ConfigExtension
+    greeting: Hello
