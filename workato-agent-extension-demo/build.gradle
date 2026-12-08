@@ -36,7 +36,6 @@ dependencies {
     def bom = platform('com.workato.agent:workato-agent-bom:0.1.0')
     compileOnly bom
     implementation bom
-    testImplementation bom
     testImplementation platform('com.workato.agent:workato-agent-test-bom:0.1.0')
 
     // ---- Provided by the agent at runtime — compileOnly, NOT shaded ----

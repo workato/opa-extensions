@@ -41,7 +41,7 @@ dependencies {
     // All dependency versions are pinned by the workato-agent-bom at
     // libs/com/workato/agent/workato-agent-bom/0.1.0/workato-agent-bom-0.1.0.pom.
     // Declare GAV without versions — the BOM supplies them.
-    api platform('com.workato.agent:workato-agent-bom:0.1.0')
+    compileOnly platform('com.workato.agent:workato-agent-bom:0.1.0')
     testImplementation platform('com.workato.agent:workato-agent-bom:0.1.0')
     testImplementation platform('com.workato.agent:workato-agent-test-bom:0.1.0')
 
