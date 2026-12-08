@@ -1,3 +1,4 @@
+// noboost
 plugins {
     id 'java-library'
 }

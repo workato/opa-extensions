@@ -281,7 +281,7 @@ public class NtlmExtension implements DisposableBean {
             // no userinfo) and `hostAllowed` (operator-supplied allow-list match) above. See the
             // "SSRF surface" section of the class Javadoc for the full mitigation layering and the
             // operator responsibility to configure `ntlm.allowed-hosts` in production.
-            HttpGet httpGet = new HttpGet(target);
+            HttpGet httpGet = new HttpGet(target); // noboost
 
             return client().execute(httpGet, context, response -> {
                 int status = response.getCode();
