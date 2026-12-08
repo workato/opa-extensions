@@ -4,6 +4,9 @@ name: CI
 # Triggers
 #   * pull_request          → build only
 #   * push to any branch     → build + SNAPSHOT publish to GitHub Packages
+#   * release (published)    → build + release publish to GitHub Packages
+#                              (GitHub Release already exists — only Maven publish,
+#                              no githubRelease task)
 #   * workflow_dispatch      → build + publish; `release: true` flips the
 #                              publish job from SNAPSHOT to a release
 #                              (-Prelease publish githubRelease)
@@ -34,6 +37,8 @@ on:
   push:
     branches: [ '**' ]
     tags-ignore: [ '**' ]
+  release:
+    types: [ published ]
   workflow_dispatch:
     inputs:
       release:
@@ -108,7 +113,7 @@ jobs:
     # Gate 2 — never publish on a PR. PR commits are reviewed via the `build`
     # job alone; only the branch tip push (and manual dispatch) land artifacts
     # in GitHub Packages.
-    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'release' }}
 
     env:
       # Gradle-standard env → property mapping: ORG_GRADLE_PROJECT_<name>
@@ -141,8 +146,9 @@ jobs:
       # Compute the Gradle -Pversion.suffix value here, not in build.gradle —
       # GITHUB_REF_NAME and the dispatch input are both already in shell scope.
       #
-      #   release (workflow_dispatch + release=true)  → suffix=""        → version 0.2.0
-      #   push / dispatch, master / main               → suffix=SNAPSHOT  → version 0.2.0-SNAPSHOT
+      #   release event (GitHub Release published)     → suffix=""        → version 0.2.1
+      #   workflow_dispatch + release=true             → suffix=""        → version 0.2.1
+      #   push / dispatch, master / main               → suffix=SNAPSHOT  → version 0.2.1-SNAPSHOT
       #   push / dispatch, any other branch            → suffix=<sanitized-branch>-SNAPSHOT
       #
       # Sanitisation matches the Groovy regex in root build.gradle's auto-detect
@@ -151,7 +157,9 @@ jobs:
       - name: Compute version suffix
         id: ver
         run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.release }}" == "true" ]]; then
+          if [[ "${{ github.event_name }}" == "release" ]]; then
+            echo "suffix=" >> "$GITHUB_OUTPUT"
+          elif [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.release }}" == "true" ]]; then
             echo "suffix=" >> "$GITHUB_OUTPUT"
           elif [[ "${{ github.ref_name }}" == "master" || "${{ github.ref_name }}" == "main" ]]; then
             echo "suffix=SNAPSHOT" >> "$GITHUB_OUTPUT"
@@ -168,11 +176,18 @@ jobs:
         if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.release != true) }}
         run: ./gradlew publish "-Pversion.suffix=${{ steps.ver.outputs.suffix }}" --no-daemon --stacktrace
 
+      - name: Publish release (GitHub Release event)
+        # Triggered when a GitHub Release is published. The release already exists —
+        # only publish Maven artifacts, do not run githubRelease.
+        if: ${{ github.event_name == 'release' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./gradlew publish "-Pversion.suffix=${{ steps.ver.outputs.suffix }}" --no-daemon --stacktrace
+
       - name: Publish release + GitHub Release
-        # Only a manual dispatch with release: true triggers a release. There
-        # is no automatic release path — every release is an explicit human
-        # action, deliberately. `-Pversion.suffix=` (empty value) is the
-        # explicit "release" signal to the version resolver in build.gradle.
+        # Manual dispatch with release: true — publish Maven artifacts AND create
+        # a GitHub Release. `-Pversion.suffix=` (empty value) is the explicit
+        # "release" signal to the version resolver in build.gradle.
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.release == true }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
