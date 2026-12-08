@@ -25,37 +25,45 @@ as `com.workato.agent:*:<version>`.
 Toolchain: Java 21 target, Gradle 9.9.1 (wrapper), Ruby 3.4+ (demo only,
 enforced by its `Gemfile`). Full toolchain story in the README.
 
-## Dependency versions — single BOM, never inline
+## Dependency versions — two BOMs, never inline
 
-**All third-party versions come from `libs/workato-onprem-bom-0.1.0.xml`.**
-Module `build.gradle` files declare `group:name` without versions; the BOM
-is imported via `platform('com.workato.agent:workato-agent-bom:0.1.0')`.
+All third-party versions come from one of two curated BOM sources in `libs/`.
+Module `build.gradle` files declare `group:name` without versions.
 
-**To bump a version:** edit the `<version>` in the BOM `.xml` and rebuild.
+| BOM source file                          | Gradle coordinates                              | Covers                                                |
+|------------------------------------------|-------------------------------------------------|-------------------------------------------------------|
+| `libs/workato-onprem-bom-0.1.0.xml`      | `com.workato.agent:workato-agent-bom:0.1.0`     | All production and shared runtime dependencies        |
+| `libs/workato-agent-test-bom-0.1.0.xml`  | `com.workato.agent:workato-agent-test-bom:0.1.0`| JUnit 5 (via `junit-bom:6.1.3`), AssertJ, spring-test |
+
+Modules import the main BOM via `platform('com.workato.agent:workato-agent-bom:0.1.0')` on
+all configurations. The test BOM is added on `testImplementation` (and `api` in
+`extension-test`, which exports JUnit and spring-test to consumers).
+
+**To bump a version:** edit the `<version>` in the relevant `.xml` and rebuild.
 `settings.gradle` detects mtime change and regenerates the materialised POM.
 
 ### BOM materialisation — two load-bearing transformations
 
-`settings.gradle` at init time generates
-`build/bom-repo/com/workato/agent/workato-agent-bom/0.1.0/workato-agent-bom-0.1.0.pom`
-from the curated .xml. Both transformations are mandatory — Gradle 9
-silently rejects the POM otherwise (`FAILED` in dependency reports, no
-parse error):
+`settings.gradle` at init time materialises both BOM sources into
+`build/bom-repo/` via a shared `materializeBom` closure. Both transformations
+are mandatory — Gradle 9 silently rejects the POM otherwise (`FAILED` in
+dependency reports, no parse error):
 
-1. **GAV substitution.** The source .xml has empty `<groupId>`,
+1. **GAV substitution.** The workato-onprem source .xml has empty `<groupId>`,
    `<artifactId>version-catalog</artifactId>`, `<version>unspecified</version>`
    (Gradle's defaults for an un-configured publication). Rewrite to
-   `com.workato.agent:workato-agent-bom:0.1.0`.
-2. **Versionless-import stripping.** The source contains three
+   `com.workato.agent:workato-agent-bom:0.1.0`. For the test BOM the coords are
+   already correct; the substitution is a harmless no-op.
+2. **Versionless-import stripping.** The workato-onprem source contains three
    `<dependency scope="import" type="pom">` entries without `<version>`
    (grpc-bom, protobuf-bom, guava-bom — their versions would be inherited
    from a parent POM, which this standalone BOM does not have). No module
-   in this workspace uses grpc/protobuf/guava, so stripping them is
-   harmless.
+   in this workspace uses grpc/protobuf/guava, so stripping them is harmless.
+   The test BOM has no versionless entries; the stripping is a no-op for it.
 
 ### Exceptions to the BOM-only rule
 
-None at present. All third-party versions are managed through the BOM.
+None at present. All third-party versions are managed through the two BOMs.
 
 ### Spring 7 floor
 
