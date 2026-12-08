@@ -43,6 +43,7 @@ dependencies {
     // Declare GAV without versions — the BOM supplies them.
     api platform('com.workato.agent:workato-agent-bom:0.1.0')
     testImplementation platform('com.workato.agent:workato-agent-bom:0.1.0')
+    testImplementation platform('com.workato.agent:workato-agent-test-bom:0.1.0')
 
     // Jackson databind is used by AgentWebhookApiV1.WebhookResponse.as(Class<T>) to deserialize
     // the body of a recipe webhook response. compileOnly rather than api: the hosting Spring
