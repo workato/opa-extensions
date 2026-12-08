@@ -10,16 +10,16 @@
 // ---------------------------------------------------------------------------
 // Artifact version resolution.
 //
-//   Base version lives in gradle.properties (`version=0.2.0`) and is
+//   Base version lives in gradle.properties (`version=0.2.1`) and is
 //   consumed as rootProject.version by Gradle automatically.
 //
 //   The `version.suffix` property is the lever that flips release ↔ SNAPSHOT.
 //   Precedence (highest wins):
 //
 //     1. -Pversion.suffix=XXX        → appended to the base version.
-//                                       XXX="SNAPSHOT"                  → 0.2.0-SNAPSHOT
-//                                       XXX="feature-foo-SNAPSHOT"      → 0.2.0-feature-foo-SNAPSHOT
-//                                       XXX=""  (property explicitly empty) → 0.2.0 (release)
+//                                       XXX="SNAPSHOT"                  → 0.2.1-SNAPSHOT
+//                                       XXX="feature-foo-SNAPSHOT"      → 0.2.1-feature-foo-SNAPSHOT
+//                                       XXX=""  (property explicitly empty) → 0.2.1 (release)
 //     2. property NOT passed         → local git auto-detect
 //                                       master/main                      → "SNAPSHOT"
 //                                       any other branch                 → "<sanitized-branch>-SNAPSHOT"
