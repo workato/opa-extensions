@@ -27,8 +27,8 @@ import static org.junit.jupiter.api.Assertions.*;
  * in the agent, so only one @Test method may run per JVM invocation.
  * Run one method at a time from the IDE.
  */
-@DisabledIf(value = DeployedAgentDist.IS_RUNNING_ON_GITHUB_METHOD,
-        disabledReason = DeployedAgentDist.DISABLED_ON_GITHUB_REASON)
+@DisabledIf(value = DeployedAgentDist.SKIP_DEPLOYED_METHOD,
+        disabledReason = DeployedAgentDist.SKIP_DEPLOYED_REASON)
 class TimerExtensionDeployedTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();

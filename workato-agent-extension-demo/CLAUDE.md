@@ -29,8 +29,7 @@ sibling `README.md`.
 > - **Adapt** (keep structure, swap paths / coordinates): [Read before
 >   coding](#read-before-coding), [Dependency scoping](#dependency-scoping--do-not-revert).
 > - **Drop or replace**: [What this module is](#what-this-module-is) (demo
->   catalogue), the Apache HttpClient 4.5.14 bullet (NTLM-specific),
->   `DeployedAgentDist` references (make your own equivalent class).
+>   catalogue), `DeployedAgentDist` references (make your own equivalent class).
 
 ## What this module is
 
@@ -86,7 +85,7 @@ Scoping rules for every new dependency:
   provide. In this module: `commons-codec`, `commons-lang3`. Add a
   trailing comment pointing at the extension that needs it.
 - **`compileOnly`** (provided) — anything from Spring, Jackson, Jakarta,
-  SLF4J, Apache HttpClient, further `com.workato.*`. Compile against it,
+  SLF4J, Apache HttpClient 5, further `com.workato.*`. Compile against it,
   do not shade. The Extension API itself is `compileOnly` for the same
   reason — the agent provides it at runtime. _TEMPLATE NOTE: this
   workspace uses `project(':workato-agent-extension-api')`; in your own
@@ -117,12 +116,8 @@ shaded into your fat jar:
 ### Versions from the BOM, never inline
 
 Declare GAV without versions — the BOM imported at the top of
-`dependencies { }` supplies them. One deliberate exception: **Apache
-HttpClient 4.5.14** keeps an inline `compileOnly` pin because the BOM
-only covers HttpClient 5 and `NtlmExtension` still imports
-`org.apache.http.*` (HttpClient 4). Drop the pin when `NtlmExtension`
-migrates. See [`../CLAUDE.md`](../CLAUDE.md) § Dependency version
-management for BOM authoring workflow.
+`dependencies { }` supplies them. See [`../CLAUDE.md`](../CLAUDE.md) §
+Dependency version management for BOM authoring workflow.
 
 ## Extension implementation invariants — DO NOT violate
 
@@ -291,25 +286,26 @@ Conventions (copy verbatim from `ConfigExtensionDeployedTest` /
 `TimerExtensionDeployedTest`):
 
 - **Shared dist-path helper class** — one class per test module (not per
-  test) holds the deployed-dist path, the CI-gate predicate, and shared
+  test) holds the deployed-dist path, the skip-gate predicate, and shared
   constants. In this module it is `DeployedAgentDist` in
   `com.workato.agent.extension.demo`. _TEMPLATE NOTE: in your own repo
   create an equivalent (any name, any package reachable from your tests
   — e.g. `MyAgentDist`) with the same four public surface pieces: a
   `public static final Path AGENT_DIST` constant, a
   `public static final Duration GATEWAY_CONNECT_TIMEOUT` constant, a
-  `public static boolean isRunningOnGitHub()` method (checking the
-  `GITHUB_ACTIONS` env var), and the two
-  `public static final String IS_RUNNING_ON_GITHUB_METHOD` /
-  `DISABLED_ON_GITHUB_REASON` constants that `@DisabledIf` references.
+  `public static boolean shouldSkipDeployedTest()` method (checking
+  `GITHUB_ACTIONS` env var OR `workato.skip.deployed` system property), and
+  the two `public static final String SKIP_DEPLOYED_METHOD` /
+  `SKIP_DEPLOYED_REASON` constants that `@DisabledIf` references.
   Copy `DeployedAgentDist.java` wholesale and rename — the serialized-
   lambda self-check at the bottom catches method renames at class load._
-- **CI-aware gating:**
-  `@DisabledIf(value = DeployedAgentDist.IS_RUNNING_ON_GITHUB_METHOD,
-  disabledReason = DeployedAgentDist.DISABLED_ON_GITHUB_REASON)` at class
-  level. Tests run locally against the dev's deployed agent, auto-skip on
-  GitHub CI. The gate method `DeployedAgentDist.isRunningOnGitHub()`
-  checks the `GITHUB_ACTIONS` env var.
+- **Skip gating:**
+  `@DisabledIf(value = DeployedAgentDist.SKIP_DEPLOYED_METHOD,
+  disabledReason = DeployedAgentDist.SKIP_DEPLOYED_REASON)` at class
+  level. Tests are skipped on GitHub CI (`GITHUB_ACTIONS=true`) and during
+  `./gradlew test` (Gradle sets `workato.skip.deployed=true` in the test
+  task). Run individually from the IDE JUnit runner when a locally
+  deployed+activated agent is available.
 - **Shared constants:** `DeployedAgentDist.AGENT_DIST` (path to the
   deployed+activated dist) and `DeployedAgentDist.GATEWAY_CONNECT_TIMEOUT`.
   Do NOT inline `private static final Path AGENT_DIST = ...` per test —

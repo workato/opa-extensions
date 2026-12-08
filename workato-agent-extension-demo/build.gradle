@@ -32,8 +32,7 @@ configurations {
 dependencies {
     // All dependency versions are pinned by the workato-agent-bom at
     // libs/com/workato/agent/workato-agent-bom/0.1.0/workato-agent-bom-0.1.0.pom.
-    // Declare GAV without versions — the BOM supplies them. The only exception
-    // (Apache HttpClient 4) is called out below.
+    // Declare GAV without versions — the BOM supplies them.
     def bom = platform('com.workato.agent:workato-agent-bom:0.1.0')
     compileOnly bom
     implementation bom
@@ -65,10 +64,7 @@ dependencies {
 
     compileOnly 'org.slf4j:slf4j-api'
 
-    // Apache HttpClient 4 — the agent still ships 4.x for legacy connectors (NtlmExtension
-    // imports org.apache.http.*). The BOM pins only HttpClient 5; keep 4.x hardcoded until
-    // NtlmExtension is migrated.
-    compileOnly 'org.apache.httpcomponents:httpclient:4.5.14'
+    compileOnly 'org.apache.httpcomponents.client5:httpclient5'
 
     // ---- Actually used by extension code — shaded into the fat jar ----
     //
@@ -85,6 +81,9 @@ dependencies {
 
 test {
     useJUnitPlatform()
+    // Deployed tests require a locally running agent — skip them in mass Gradle runs.
+    // Run individually from the IDE JUnit runner (which does not set this property).
+    systemProperty 'workato.skip.deployed', 'true'
 }
 
 // ---------------------------------------------------------------------------

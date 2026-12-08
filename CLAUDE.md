@@ -55,11 +55,7 @@ parse error):
 
 ### Exceptions to the BOM-only rule
 
-- **Apache HttpClient 4.5.14** is pinned inline in
-  `workato-agent-extension-demo/build.gradle`
-  (`compileOnly 'org.apache.httpcomponents:httpclient:4.5.14'`). The BOM
-  only pins HttpClient 5; `NtlmExtension` still imports `org.apache.http.*`
-  (HttpClient 4). Drop the inline pin when `NtlmExtension` migrates.
+None at present. All third-party versions are managed through the BOM.
 
 ### Spring 7 floor
 

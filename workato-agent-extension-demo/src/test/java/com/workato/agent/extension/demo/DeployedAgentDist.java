@@ -14,7 +14,7 @@ import java.time.Duration;
 
 /**
  * Shared test helper for every {@code *ExtensionDeployedTest} in this module. Holds the
- * deployed-dist path, the CI-gate predicate, and the two compile-time constants
+ * deployed-dist path, the skip-gate predicate, and the two compile-time constants
  * {@code @DisabledIf} needs — one source of truth so a rename of the gate method or a move
  * of the dist on disk touches exactly one place.
  *
@@ -25,22 +25,22 @@ import java.time.Duration;
  *   <li>{@link #AGENT_DIST} — deployed+activated agent root (per-machine path).</li>
  *   <li>{@link #GATEWAY_CONNECT_TIMEOUT} — budget for
  *       {@code awaitGatewayConnected(...)}.</li>
- *   <li>{@link #IS_RUNNING_ON_GITHUB_METHOD} / {@link #DISABLED_ON_GITHUB_REASON} —
+ *   <li>{@link #SKIP_DEPLOYED_METHOD} / {@link #SKIP_DEPLOYED_REASON} —
  *       passed to {@code @DisabledIf(value = …, disabledReason = …)} on each test class.</li>
- *   <li>{@link #isRunningOnGitHub()} — the method the string constant above points at.</li>
+ *   <li>{@link #shouldSkipDeployedTest()} — the method the string constant above points at.</li>
  * </ul>
  * See {@code CLAUDE.md § Mandatory *ExtensionDeployedTest for every extension} for the full
  * convention. Customers adopting this helper into their own repo copy the file wholesale
  * and rename — the serialized-lambda self-check in the static initializer below catches any
  * method rename at class load.
  *
- * <p><b>CI gating.</b> The class itself carries {@code @DisabledIf(...)} so even its own
+ * <p><b>Skip policy.</b> The class itself carries {@code @DisabledIf(...)} so even its own
  * lone {@link #launchesPreinstalledAgentAndKeepsItConnected()} test is auto-skipped on
- * GitHub Actions. Developers running locally against their deployed dist see the tests
- * run; CI sees them skipped with the reason string above.
+ * GitHub Actions and during {@code ./gradlew test} runs. Run individually from the IDE when
+ * a locally deployed+activated agent is available.
  */
-@DisabledIf(value = DeployedAgentDist.IS_RUNNING_ON_GITHUB_METHOD,
-        disabledReason = DeployedAgentDist.DISABLED_ON_GITHUB_REASON)
+@DisabledIf(value = DeployedAgentDist.SKIP_DEPLOYED_METHOD,
+        disabledReason = DeployedAgentDist.SKIP_DEPLOYED_REASON)
 public class DeployedAgentDist {
 
     /**
@@ -66,30 +66,30 @@ public class DeployedAgentDist {
      * reference is not usable directly.
      *
      * <p>The static initializer below rebuilds the same string from an actual method
-     * reference ({@code DeployedAgentDist::isRunningOnGitHub}) via {@link SerializedLambda}
+     * reference ({@code DeployedAgentDist::shouldSkipDeployedTest}) via {@link SerializedLambda}
      * and throws {@link AssertionError} at class load if the two drift — so a refactoring
-     * rename of {@link #isRunningOnGitHub()} fails loudly instead of silently disabling
-     * nothing on CI.
+     * rename of {@link #shouldSkipDeployedTest()} fails loudly instead of silently skipping
+     * nothing.
      */
-    public static final String IS_RUNNING_ON_GITHUB_METHOD =
-            "com.workato.agent.extension.demo.DeployedAgentDist#isRunningOnGitHub";
+    public static final String SKIP_DEPLOYED_METHOD =
+            "com.workato.agent.extension.demo.DeployedAgentDist#shouldSkipDeployedTest";
 
     /**
      * Human-readable reason shown in JUnit's skip report when
-     * {@link #isRunningOnGitHub()} returns {@code true}. Appears next to the test name in
-     * IDE test tabs and in the Gradle test report.
+     * {@link #shouldSkipDeployedTest()} returns {@code true}. Appears next to the test name
+     * in IDE test tabs and in the Gradle test report.
      */
-    public static final String DISABLED_ON_GITHUB_REASON =
-            "Needs a locally deployed+activated agent at AGENT_DIST; skipped on CI.";
+    public static final String SKIP_DEPLOYED_REASON =
+            "Needs a locally deployed+activated agent; run manually from the IDE, not via ./gradlew test.";
 
     static {
-        // Decode the method reference via SerializedLambda — no literal "isRunningOnGitHub" here;
+        // Decode the method reference via SerializedLambda — no literal "shouldSkipDeployedTest" here;
         // IDE refactoring of the method rename updates the reference, and the compare below trips
         // if the constant above drifts out of sync.
         String expected = referenceToFullyQualifiedName(
-                (SerializableBooleanSupplier) DeployedAgentDist::isRunningOnGitHub);
-        if (!IS_RUNNING_ON_GITHUB_METHOD.equals(expected)) {
-            throw new AssertionError("IS_RUNNING_ON_GITHUB_METHOD is '" + IS_RUNNING_ON_GITHUB_METHOD
+                (SerializableBooleanSupplier) DeployedAgentDist::shouldSkipDeployedTest);
+        if (!SKIP_DEPLOYED_METHOD.equals(expected)) {
+            throw new AssertionError("SKIP_DEPLOYED_METHOD is '" + SKIP_DEPLOYED_METHOD
                     + "' but the method reference resolves to '" + expected + "' — update the constant.");
         }
     }
@@ -106,13 +106,19 @@ public class DeployedAgentDist {
     }
 
     /**
-     * The predicate behind {@link #IS_RUNNING_ON_GITHUB_METHOD}. Returns {@code true} when
-     * the {@code GITHUB_ACTIONS} environment variable is the literal string {@code "true"}
-     * — set by every GitHub Actions runner. JUnit's {@code @DisabledIf} invokes this
-     * method reflectively; code should not call it directly.
+     * The predicate behind {@link #SKIP_DEPLOYED_METHOD}. Returns {@code true} when tests
+     * should be skipped — either on GitHub Actions ({@code GITHUB_ACTIONS=true}) or during a
+     * Gradle mass test run ({@code workato.skip.deployed=true}, set by the {@code test} task
+     * in {@code build.gradle}). JUnit's {@code @DisabledIf} invokes this method reflectively;
+     * code should not call it directly.
+     *
+     * <p>To run deployed tests locally, execute them <b>individually from the IDE</b> (the
+     * JUnit runner does not set the system property). Do not use {@code ./gradlew test} — the
+     * test task always sets the property and the tests will be reported as skipped.
      */
-    public static boolean isRunningOnGitHub() {
-        return "true".equals(System.getenv("GITHUB_ACTIONS"));
+    public static boolean shouldSkipDeployedTest() {
+        return "true".equals(System.getenv("GITHUB_ACTIONS"))
+                || "true".equals(System.getProperty("workato.skip.deployed"));
     }
 
     /**

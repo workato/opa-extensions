@@ -3,19 +3,19 @@ package com.workato.agent.extension.demo.ntlm;
 import com.workato.agent.extension.api.AgentExtensionV1;
 import jakarta.servlet.http.HttpServletResponse;
 import org.apache.commons.lang3.StringUtils;
-import org.apache.http.HttpEntity;
-import org.apache.http.HttpStatus;
-import org.apache.http.auth.AuthScope;
-import org.apache.http.auth.NTCredentials;
-import org.apache.http.client.CredentialsProvider;
-import org.apache.http.client.config.RequestConfig;
-import org.apache.http.client.methods.CloseableHttpResponse;
-import org.apache.http.client.methods.HttpGet;
-import org.apache.http.client.protocol.HttpClientContext;
-import org.apache.http.impl.client.BasicCredentialsProvider;
-import org.apache.http.impl.client.CloseableHttpClient;
-import org.apache.http.impl.client.HttpClients;
-import org.apache.http.util.EntityUtils;
+import org.apache.hc.client5.http.auth.AuthScope;
+import org.apache.hc.client5.http.auth.NTCredentials;
+import org.apache.hc.client5.http.classic.methods.HttpGet;
+import org.apache.hc.client5.http.config.ConnectionConfig;
+import org.apache.hc.client5.http.config.RequestConfig;
+import org.apache.hc.client5.http.impl.auth.BasicCredentialsProvider;
+import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
+import org.apache.hc.client5.http.impl.classic.HttpClients;
+import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
+import org.apache.hc.client5.http.protocol.HttpClientContext;
+import org.apache.hc.core5.http.HttpStatus;
+import org.apache.hc.core5.http.io.entity.EntityUtils;
+import org.apache.hc.core5.util.Timeout;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.DisposableBean;
@@ -29,6 +29,7 @@ import java.io.IOException;
 import java.net.IDN;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -268,9 +269,9 @@ public class NtlmExtension implements DisposableBean {
         }
 
         try {
-            CredentialsProvider credentialsProvider = new BasicCredentialsProvider();
-            credentialsProvider.setCredentials(AuthScope.ANY,
-                    new NTCredentials(auth.username, auth.password, auth.workstation, auth.domain));
+            BasicCredentialsProvider credentialsProvider = new BasicCredentialsProvider();
+            credentialsProvider.setCredentials(new AuthScope(null, -1),
+                    new NTCredentials(auth.username, auth.password.toCharArray(), StandardCharsets.UTF_8.name(), auth.workstation, auth.domain));
 
             HttpClientContext context = HttpClientContext.create();
             context.setCredentialsProvider(credentialsProvider);
@@ -282,15 +283,15 @@ public class NtlmExtension implements DisposableBean {
             // operator responsibility to configure `ntlm.allowed-hosts` in production.
             HttpGet httpGet = new HttpGet(target);
 
-            try (CloseableHttpResponse response = client().execute(httpGet, context)) {
-                HttpEntity entity = response.getEntity();
-                int status = response.getStatusLine().getStatusCode();
+            return client().execute(httpGet, context, response -> {
+                int status = response.getCode();
                 if (status == HttpStatus.SC_OK) {
-                    return EntityUtils.toString(entity);
+                    return EntityUtils.toString(response.getEntity(), StandardCharsets.UTF_8);
                 }
                 log.warn("[{}] NTLM request to {} returned HTTP {}", profile, urlHeader, status);
                 httpServletResponse.setStatus(status);
-            }
+                return null;
+            });
         } catch (Exception e) {
             log.error("[{}] NTLM request to {} failed", profile, urlHeader, e);
         }
@@ -305,14 +306,21 @@ public class NtlmExtension implements DisposableBean {
                 local = httpClient;
                 if (local == null) {
                     RequestConfig cfg = RequestConfig.custom()
-                            .setConnectTimeout(connectTimeoutMs)
-                            .setSocketTimeout(readTimeoutMs)
+                            .setResponseTimeout(Timeout.ofMilliseconds(readTimeoutMs))
+                            .build();
+                    ConnectionConfig connCfg = ConnectionConfig.custom()
+                            .setConnectTimeout(Timeout.ofMilliseconds(connectTimeoutMs))
                             .build();
                     // Default PoolingHttpClientConnectionManager caps at 2 per route / 20 total —
                     // adequate for a single-intranet-endpoint reference extension. A customer
                     // scaling this up should raise those caps via a custom
                     // PoolingHttpClientConnectionManager and feed it to .setConnectionManager(...).
-                    local = HttpClients.custom().setDefaultRequestConfig(cfg).build();
+                    local = HttpClients.custom()
+                            .setConnectionManager(PoolingHttpClientConnectionManagerBuilder.create()
+                                    .setDefaultConnectionConfig(connCfg)
+                                    .build())
+                            .setDefaultRequestConfig(cfg)
+                            .build();
                     httpClient = local;
                 }
             }
