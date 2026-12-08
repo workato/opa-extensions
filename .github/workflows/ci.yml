@@ -141,8 +141,8 @@ jobs:
       # Compute the Gradle -Pversion.suffix value here, not in build.gradle —
       # GITHUB_REF_NAME and the dispatch input are both already in shell scope.
       #
-      #   release (workflow_dispatch + release=true)  → suffix=""        → version 0.1.0
-      #   push / dispatch, master / main               → suffix=SNAPSHOT  → version 0.1.0-SNAPSHOT
+      #   release (workflow_dispatch + release=true)  → suffix=""        → version 0.2.0
+      #   push / dispatch, master / main               → suffix=SNAPSHOT  → version 0.2.0-SNAPSHOT
       #   push / dispatch, any other branch            → suffix=<sanitized-branch>-SNAPSHOT
       #
       # Sanitisation matches the Groovy regex in root build.gradle's auto-detect
